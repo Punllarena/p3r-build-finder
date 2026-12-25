@@ -1,8 +1,8 @@
 // Ranking layer. The weights are this app's opinion; every number they act on comes from the bundled data.
 function createRanker(E, DATA) {
-  const PHYS = ['sla', 'str', 'pie'], MAGIC = ['fir', 'ice', 'ele', 'win', 'lig', 'dar'];
+  const PHYS = ['sla', 'str', 'pie', 'phy', 'gun'], MAGIC = DATA.config.resistElems.filter(e => !PHYS.includes(e) && e !== 'alm');
   const ELEM = { sla: 'Slash', str: 'Strike', pie: 'Pierce', fir: 'Fire', ice: 'Ice', ele: 'Elec', win: 'Wind', lig: 'Light', dar: 'Dark',
-    alm: 'Almighty', ail: 'Ailment', rec: 'Recovery', sup: 'Support', pas: 'Passive' };
+    phy: 'Phys', gun: 'Gun', psy: 'Psy', nuk: 'Nuke', ble: 'Bless', cur: 'Curse', alm: 'Almighty', ail: 'Ailment', rec: 'Recovery', sup: 'Support', pas: 'Passive' };
   const CODE = Object.fromEntries(Object.entries(ELEM).map(([k, v]) => [v, k]));
 
   /* Weights are 0 to 100. */
@@ -56,7 +56,8 @@ function createRanker(E, DATA) {
     'Crit Rate Amp': 'critA', 'Sharp Student': 'sharp', Endure: 'endure', 'Enduring Soul': 'endSoul', 'Life Aid': 'lifeaid', 'Victory Cry': 'victory',
     'Divine Grace': 'divine', 'Ali Dance': 'ali', 'Firm Stance': 'firm', 'Arms Master': 'arms', 'Spell Master': 'spell', 'Almighty Boost': 'almboost',
     'Magic Ability': 'magab', 'Drain Ability': 'drainab', 'Single-Target Boost': 'single', 'Multi-Target Boost': 'multi', 'Raging Tiger': 'raging',
-    'Fast Heal': 'fastheal', 'Insta-Heal': 'fastheal', 'Unshaken Will': 'ailres', 'Resist Ailments': 'ailres', 'Hama Boost': 'instaboost', 'Mudo Boost': 'instaboost' };
+    'Fast Heal': 'fastheal', 'Insta-Heal': 'fastheal', 'Unshaken Will': 'ailres', 'Resist Ailments': 'ailres', 'Hama Boost': 'instaboost', 'Mudo Boost': 'instaboost',
+    'Fortified Moxy': 'critB', 'Adverse Resolve': 'critB', 'Trigger Happy': 'critB', 'Heat Up': 'lifeaid', 'Ambient Aid': 'ailboost', Tetraja: 'surv', Thermopylae: 'other' };
   function category(s) {
     if (NAMED[s.name]) return NAMED[s.name];
     const all = /^All/.test(s.target);
@@ -64,12 +65,12 @@ function createRanker(E, DATA) {
     if (MAGIC.includes(s.elem)) return s.power ? 'mag' : s.cond === 'FMTFracDamage' ? 'frac' : 'insta';
     if (s.elem === 'alm') return 'alm';
     if (s.elem === 'ail') return 'ail';
-    if (s.elem === 'rec') return s.cond === 'FMTRecarm' || /^Recarm/.test(s.name) ? 'revive' : /^(Patra|Me Patra|Baisudi|Mabaisudi|Amrita)/.test(s.name)
+    if (s.elem === 'rec') return s.cond === 'FMTRecarm' || /^Recarm/.test(s.name) ? 'revive' : /^(Patra|Me Patra|Baisudi|Mabaisudi|Amrita|Energy)/.test(s.name)
       ? (all ? 'cureM' : 'cure1') : all ? 'healM' : 'heal1';
     if (s.elem === 'sup') return /kaja$/.test(s.name) ? (all ? 'kajaM' : 'kaja1') : /unda$/.test(s.name) ? (all ? 'ndaM' : 'nda1')
-      : /karn$/.test(s.name) ? 'karn' : / Break$/.test(s.name) ? 'brk' : 'other';
+      : /karn$| Wall$/.test(s.name) ? 'karn' : / Break$/.test(s.name) && CODE[s.effect] ? 'brk' : 'other';
     const c = s.cond;
-    if (c === 'FMTAutoSkill') return /^Auto /.test(s.name) ? (/ Ma/.test(s.name) ? 'autoM' : 'auto1') : 'anti';
+    if (c === 'FMTAutoSkill') return /kaja$/.test(s.effect) ? (/^Ma/.test(s.effect) ? 'autoM' : 'auto1') : 'anti';
     if (c === 'FMTElemBoost') return / Boost$/.test(s.name) ? 'boost' : 'amp';
     if (c === 'FMTAilmentBoost') return 'ailboost';
     if (/^FMT(Resist|Null|Repel|Drain)Elem$/.test(c)) return 'resist';
@@ -119,14 +120,14 @@ function createRanker(E, DATA) {
     return (can.length ? can : MAGIC).slice().sort((a, b) => score(b) - score(a))[0];
   }
 
-  const AILMENT = /Freeze|Shock|Dizzy|Poison|Charm|Distress|Confuse|Fear|Rage/;
-  const inflicts = (k, effect) => effect === 'ailments' ? AILMENT.test(E.skills[k].effect) && !E.skills[k].passive
+  const AILMENT = /Freeze|Shock|Dizzy|Poison|Charm|Distress|Confuse|Fear|Rage|Burn|Sleep|Forget|Brainwash|Despair/;
+  const inflicts = (k, effect) => /^ailments?$/.test(effect) ? AILMENT.test(E.skills[k].effect) && !E.skills[k].passive
     : E.skills[k].effect.includes(effect) && !E.skills[k].passive && !['rec', 'sup'].includes(E.skills[k].elem);
 
   /** True when known skill k already does what stat skill s does (Matarukaja covers Tarukaja, Auto Mataru covers both). */
   function statSkill(name) {
-    const m = name.match(/^(Auto )?(Ma)?(taru|raku|suku)(kaja|nda)?$/i);
-    return m && { auto: !!m[1], all: !!m[2], stat: m[3].toLowerCase(), down: m[4] === 'nda' };
+    const s = E.skills[name], auto = s.cond === 'FMTAutoSkill', m = (auto ? s.effect : name).match(/^(Ma)?(taru|raku|suku)(kaja|nda)$/i);
+    return m && { auto, all: !!m[1], stat: m[2].toLowerCase(), down: m[3] === 'nda' };
   }
   function covers(k, name) {
     const b = statSkill(name);
@@ -142,8 +143,8 @@ function createRanker(E, DATA) {
     if (env.arch === 'custom') return s.rank * 10 + (env.want.includes(s.name) ? 1000 : 0);
     const i = info[s.name], A = ARCHETYPES[env.arch].w, peak = peaks(env.P, env.dlc);
     let cat = i.cat;
-    if (A.autoAtk && (s.name === 'Auto Tarukaja' || s.name === 'Auto Mataru')) cat = 'autoAtk';
-    else if (A.kajaAtk && /tarukaja$/i.test(s.name)) cat = 'kajaAtk';
+    const buff = statSkill(s.name);
+    if (A.autoAtk && buff && buff.stat === 'taru' && !buff.down) cat = buff.auto ? 'autoAtk' : 'kajaAtk';
     let v = A[cat] || BASE[cat] || BASE.other;
     if (ATTACK.has(i.cat)) v *= .35 + .65 * Math.sqrt(Math.min(1, i.eff / (peak[i.cat + i.aoe] || 1)));
     else if (TIERED.has(i.cat)) v *= .55 + .45 * Math.min(1, s.rank / (peak[i.cat] || 1));
@@ -191,9 +192,11 @@ function createRanker(E, DATA) {
   /** Stats an archetype looks at, as indexes into St Ma En Ag Lu. */
   const focusStats = env => env.arch === 'custom' ? env.stats : [0, 1, 2, 3, 4].filter(i => ARCHETYPES[env.arch].stats[i] >= .4);
 
+  const available = env => E.usable(env.dlc).filter(p => p.lvl <= env.P && !p.treasure); // treasure demons are ingredients only
+
   /** Custom: Personas that can hold most of the wanted skills come first, then the best favoured stats, then level. */
   function rankCustom(env) {
-    const pool = E.usable(env.dlc).filter(p => p.lvl <= env.P);
+    const pool = available(env);
     const fit = p => env.stats.reduce((t, i) => t + p.stats[i], 0), top = Math.max(1, ...pool.map(fit));
     return pool.map(p => {
       const native = E.knownAt(p, env.P);
@@ -207,7 +210,7 @@ function createRanker(E, DATA) {
 
   function rankPersonas(env) {
     if (env.arch === 'custom') return rankCustom(env);
-    const pool = E.usable(env.dlc).filter(p => p.lvl <= env.P), W = ARCHETYPES[env.arch].stats;
+    const pool = available(env), W = ARCHETYPES[env.arch].stats;
     const wSum = W.reduce((a, b) => a + b, 0), fit = p => p.stats.reduce((t, v, i) => t + v * W[i], 0) / wSum;
     const topFit = Math.max(...pool.map(fit)), main = W.indexOf(Math.max(...W));
     const rows = pool.map(p => {
@@ -224,6 +227,7 @@ function createRanker(E, DATA) {
       return { p, native, free, focusEl, nat, inh, core, score };
     });
     if (rows.some(r => r.core)) for (const r of rows) if (!r.core) r.score *= .6; // cannot do the job at all
+    for (const r of rows) if (!E.fusable(r.p, env.P, env.dlc)) r.score *= .6; // no recipe to show yet
     rows.sort((a, b) => b.score - a.score || b.p.lvl - a.p.lvl);
     for (const r of rows) {
       const p = r.p, place = pool.filter(q => q.stats[main] > p.stats[main]).length + 1;

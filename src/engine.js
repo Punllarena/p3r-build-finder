@@ -4,6 +4,9 @@ function createEngine(DATA) {
   const CAP_TABLE = DATA.capTable; // [[minTotalSkills, maxInherited], ...] ascending
   const ELEMS = DATA.config.inheritElems;
   const RACES = DATA.chart.races;
+  // P3R fuses by the ingredients' current levels, P5R by their base levels.
+  const byBase = DATA.levelRule === 'base';
+  const TREASURE = DATA.treasure || null; // P5R treasure demons: { elems, races, table of rank shifts }
 
   /* ---------- indexes ---------- */
   const skills = {};
@@ -16,7 +19,7 @@ function createEngine(DATA) {
       effect: row.c[0], cond: row.c[1],
       cost: cost >= 2000 ? 'Theurgy' : cost > 1000 ? (cost - 1000) + ' SP' : cost > 0 ? cost + '% HP' : '—',
       passive: elem === 'pas',
-      unique: rank === 0, // rank 0 rows are exclusive skills; the reference tool never offers them for inheritance
+      unique: rank === 0 || rank >= 90, // unranked rows are exclusive skills; the reference tool never offers them for inheritance
       desc: DATA.descriptions[name] || ''
     };
   }
@@ -25,23 +28,28 @@ function createEngine(DATA) {
   const unlocks = {};
   for (const group of DATA.unlocks) {
     for (const [name, cond] of Object.entries(group.conditions)) {
-      if (group.category === 'Downloadable Content') dlcNames.add(name);
-      else unlocks[name] = cond;
+      for (const n of name.split(',')) {
+        if (group.category === 'Downloadable Content') dlcNames.add(n);
+        else unlocks[n] = cond;
+      }
     }
   }
+  Object.assign(unlocks, DATA.prereqs);
 
   const names = Object.keys(DATA.personas).sort((a, b) =>
     DATA.personas[a].lvl - DATA.personas[b].lvl || (a < b ? -1 : 1));
   const personas = names.map((name, idx) => {
     const d = DATA.personas[name];
     // Learn values below 1 are initial skills. 5217 marks Theurgy releases, which are not slot skills.
-    const learn = Object.entries(d.skills).filter(([, lv]) => lv <= 99)
+    // P5R traits sit outside the 8 slots, so they are left out too.
+    const learn = Object.entries(d.skills).filter(([skill, lv]) => lv <= 99 && skills[skill].elem !== 'tra')
       .map(([skill, lv]) => ({ skill, lv: lv < 1 ? d.lvl : lv, order: lv < 1 ? lv : lv + 1 }))
       .sort((a, b) => a.order - b.order);
     return {
       idx, name, race: d.race, lvl: d.lvl, inherits: d.inherits, resists: d.resists,
       stats: d.stats, growth: d.steps, learn, dlc: dlcNames.has(name),
-      special: DATA.specials[name] || null, unlock: unlocks[name] || null
+      special: (DATA.specials[name] || []).length ? DATA.specials[name] : null, unlock: unlocks[name] || null,
+      treasure: !!TREASURE && TREASURE.elems.includes(name), trait: d.trait || null
     };
   });
   const byName = {};
@@ -68,7 +76,7 @@ function createEngine(DATA) {
   function typeAllows(p, skill) {
     if (skill.passive) return true;
     const i = ELEMS.indexOf(skill.elem);
-    if (i < 0) return skill.elem === 'alm' && p.inherits !== 'none'; // the "Al" column in combat.md is open for every type but None
+    if (i < 0) return p.inherits !== 'none'; // Almighty, and Support in P5R, are not restricted by any type but None
     return DATA.config.inheritTypes[p.inherits][i] === '1';
   }
   function chartRace(r1, r2) {
@@ -86,22 +94,37 @@ function createEngine(DATA) {
     if (ctxCache[+dlc]) return ctxCache[+dlc];
     const usable = personas.filter(p => dlc || !p.dlc);
     const pool = {};
-    for (const r of RACES) pool[r] = usable.filter(p => p.race === r && !p.special).sort((a, b) => a.lvl - b.lvl);
+    for (const r of RACES) pool[r] = usable.filter(p => p.race === r && !p.special && !p.treasure).sort((a, b) => a.lvl - b.lvl);
     const specialPairs = new Map();
     for (const p of usable) if (p.special && p.special.length === 2) specialPairs.set(pairKey(byName[p.special[0]], byName[p.special[1]]), p);
     return (ctxCache[+dlc] = { usable, usableSet: new Set(usable), pool, specialPairs });
   }
 
+  /** Rank shift a treasure demon applies to a normal Persona's arcana, or 0 when the pair is not one of each. */
+  const shiftOf = (normal, treasure) => normal.treasure || !treasure.treasure ? 0
+    : TREASURE.table[TREASURE.races.indexOf(normal.race)][TREASURE.elems.indexOf(treasure.name)];
+  /** Move a Persona at level lv up or down its arcana, never landing on itself. */
+  function shiftRank(p, lv, shift, dlc) {
+    const list = ctx(dlc).pool[p.race].filter(q => q !== p && (shift > 0 ? q.lvl > lv : q.lvl < lv));
+    return (shift > 0 ? list[shift - 1] : list[list.length + shift]) || null;
+  }
+
   /** Result of fusing two personas at their current levels, or a null result with a reason. */
   function fuse(a, la, b, lb, dlc) {
     const c = ctx(dlc);
-    const T = threshold(la, lb);
+    const levels = byBase ? [a.lvl, b.lvl] : [la, lb], T = threshold(...levels);
     if (a === b) return { result: null, T, reason: 'Both ingredients are the same species.' };
     const sp = c.specialPairs.get(pairKey(a, b));
     if (sp) return { result: sp, T, kind: 'special' };
+    const up = shiftOf(a, b), shift = up || shiftOf(b, a);
+    if (shift) {
+      const normal = up ? a : b, lv = up ? la : lb, result = shiftRank(normal, lv, shift, dlc);
+      return result ? { result, kind: 'treasure', shift, normal, lv }
+        : { result: null, reason: 'No ' + normal.race + ' Persona that far from Lv ' + lv + '.' };
+    }
     if (a.race === b.race) {
       const list = c.pool[a.race].filter(p => p.lvl <= T && p !== a && p !== b);
-      return list.length ? { result: list[list.length - 1], T, kind: 'same' }
+      return list.length ? { result: list[list.length - 1], T, levels, kind: 'same' }
         : { result: null, T, reason: 'No other ' + a.race + ' Persona at or below Lv ' + T + '.' };
     }
     const race = chartRace(a.race, b.race);
@@ -109,10 +132,10 @@ function createEngine(DATA) {
     const hit = c.pool[race].find(p => p.lvl >= T);
     if (!hit) return { result: null, T, reason: 'No normal ' + race + ' Persona at Lv ' + T + ' or above.' };
     if (hit === a || hit === b) return { result: null, T, reason: 'The result would be one of the ingredients.' };
-    return { result: hit, T, kind: 'cross' };
+    return { result: hit, T, levels, kind: 'cross' };
   }
 
-  /** edges[resultIdx] = [{a, b, lo, hi}]: a + b makes the result whenever lo <= la + lb <= hi. */
+  /** edges[resultIdx] = [{a, b, lo, hi, amin, amax}]: a + b makes the result whenever lo <= la + lb <= hi and amin <= la <= amax. */
   function edges(dlc) {
     const c = ctx(dlc);
     if (c.edges) return c.edges;
@@ -121,16 +144,27 @@ function createEngine(DATA) {
     for (let i = 0; i < U.length; i++) for (let j = i + 1; j < U.length; j++) {
       const a = U[i], b = U[j], floorSum = a.lvl + b.lvl;
       if (c.specialPairs.has(pairKey(a, b))) continue;
+      if (a.treasure !== b.treasure) { // only the normal Persona's level matters
+        const [n, t] = a.treasure ? [b, a] : [a, b], k = shiftOf(n, t), list = c.pool[n.race].filter(p => p !== n);
+        const at = i => i < 0 ? 0 : i < list.length ? list[i].lvl : 99;
+        list.forEach((r, j) => {
+          if (k > 0 ? j - k < -1 : j - k > list.length) return;
+          const amin = Math.max(n.lvl, k > 0 ? at(j - k) : at(j - k - 1) + 1), amax = k > 0 ? at(j - k + 1) - 1 : at(j - k);
+          if (amin <= amax) out[r.idx].push({ a: n, b: t, lo: amin + t.lvl, hi: 198, amin, amax });
+        });
+        continue;
+      }
       const same = a.race === b.race;
       const race = same ? a.race : chartRace(a.race, b.race);
       if (!race) continue;
       const list = same ? c.pool[race].filter(p => p !== a && p !== b) : c.pool[race];
       for (let k = 0; k < list.length; k++) {
         const r = list[k];
-        const lo = same ? 2 * r.lvl - 2 : k ? 2 * list[k - 1].lvl : 0;
-        const hi = same ? (k + 1 < list.length ? 2 * list[k + 1].lvl - 3 : 198) : 2 * r.lvl - 1;
+        let lo = same ? 2 * r.lvl - 2 : k ? 2 * list[k - 1].lvl : 0;
+        let hi = same ? (k + 1 < list.length ? 2 * list[k + 1].lvl - 3 : 198) : 2 * r.lvl - 1;
         if (r === a || r === b || hi < floorSum || lo > 198) continue;
-        out[r.idx].push({ a, b, lo: Math.max(lo, floorSum), hi });
+        if (byBase) { if (floorSum < lo) continue; lo = 0; hi = 198; } // training never changes the result
+        out[r.idx].push({ a, b, lo: Math.max(lo, floorSum), hi, amin: a.lvl, amax: 99 });
       }
     }
     return (c.edges = out);
@@ -169,10 +203,9 @@ function createEngine(DATA) {
           best.set(p.idx, floor);
         }
       } else {
-        for (const e of E[r.idx]) for (const [x, y] of [[e.a, e.b], [e.b, e.a]]) {
-          const floor = Math.max(r.lvl, y.lvl, Math.ceil(e.lo / 2));
-          for (const l of x.learn) if (l.lv + y.lvl <= e.hi) put(r.idx, l.skill, Math.max(floor, l.lv));
-          const v = Math.max(floor, x.lvl);
+        for (const e of E[r.idx]) for (const [x, xmin, xmax, ymin] of [[e.a, e.amin, e.amax, e.b.lvl], [e.b, e.b.lvl, 99, e.amin]]) {
+          const v = Math.max(r.lvl, xmin, ymin, Math.ceil(e.lo / 2));
+          for (const l of x.learn) if (l.lv <= xmax && Math.max(l.lv, xmin) + ymin <= e.hi) put(r.idx, l.skill, Math.max(v, l.lv));
           if (v < (best.get(x.idx) || 255)) best.set(x.idx, v);
         }
       }
@@ -197,8 +230,10 @@ function createEngine(DATA) {
   function canPassDirect(r, src, P, dlc) {
     if (r.special) return r.special.includes(src.p.name);
     return edges(dlc)[r.idx].some(e => {
-      const y = e.a === src.p ? e.b : e.b === src.p ? e.a : null;
-      return y && y.lvl <= P && src.lv + y.lvl <= e.hi && e.lo <= 2 * P;
+      const isA = e.a === src.p;
+      if (!isA && e.b !== src.p) return false;
+      const x = isA ? Math.max(src.lv, e.amin) : src.lv, y = isA ? e.b.lvl : e.amin;
+      return x <= P && y <= P && (!isA || x <= e.amax) && x + y <= e.hi && e.lo <= 2 * P;
     });
   }
 
@@ -246,7 +281,7 @@ function createEngine(DATA) {
   const keeping = need => (cur, incoming) => need.includes(incoming) ? cur.find(s => !need.includes(s)) || incoming : incoming;
 
   /* ---------- recipe tree ----------
-     leaf:   { p, lv }
+     leaf:   { p, lv, need }
      fusion: { p, lv, inherited: [skill names], ings: [nodes], need }
      lv = level it is used at after fusing; need = skills it must still know then */
   const nodeUps = n => levelUps(n.p, n.inherited || [], n.lv, keeping(n.need || []));
@@ -267,9 +302,10 @@ function createEngine(DATA) {
         made = { result: same ? n.p : null, kind: 'special', reason: 'Ingredients do not match the special recipe.' };
       } else if (n.ings.length === 2) made = fuse(list[0], n.ings[0].lv, list[1], n.ings[1].lv, dlc);
       else made = { result: null, reason: 'A normal fusion takes two ingredients.' };
-      const T = made.kind === 'special' ? null : made.T;
+      const T = made.kind === 'cross' || made.kind === 'same' ? made.T : null;
       add('result', 'Result', made.result === n.p, made.result === n.p
-        ? (made.kind === 'special' ? 'Special recipe' : made.kind === 'same'
+        ? (made.kind === 'special' ? 'Special recipe' : made.kind === 'treasure'
+          ? 'Treasure demon: ' + Math.abs(made.shift) + (made.shift > 0 ? ' above' : ' below') + ' Lv ' + made.lv + ' among normal ' + n.p.race + ' Personas' : made.kind === 'same'
           ? 'Same arcana: highest ' + n.p.race + ' at or below Lv ' + T
           : 'Lowest ' + n.p.race + ' at or above Lv ' + T)
         : made.result ? 'Makes ' + made.result.name + ' instead' : made.reason);
@@ -292,7 +328,7 @@ function createEngine(DATA) {
       add('source', 'Sources', !missing.length && !alien.length, alien.length ? alien.join(', ') + ' is DLC'
         : missing.length ? 'No ingredient passes ' + missing.join(', ')
         : n.inherited.length ? 'Each skill is known by an ingredient' : 'Nothing inherited');
-      steps.push({ node: n, T, kind: made.kind, total, cap, checks, ok: checks.every(c => c.ok) });
+      steps.push({ node: n, T, levels: made.levels, kind: made.kind, total, cap, checks, ok: checks.every(c => c.ok) });
     })(root);
     return { steps, ok: steps.length > 0 && steps.every(s => s.ok) };
   }
@@ -342,18 +378,19 @@ function createEngine(DATA) {
 
     /** Cheapest levels for a pair so the sum fits, every skill is present and the cap holds. */
     function fitPair(e, S, ia, ib) {
-      const { a, b, lo, hi } = e;
+      const { a, b, lo, hi, amin, amax } = e;
       const loose = S.filter(s => !ia.includes(s) && !ib.includes(s)).map(s => [natural(a, s) || 999, natural(b, s) || 999]);
       let best = null;
-      for (const la of breaks(a)) {
-        if (la + b.lvl > hi) break;
+      for (const raw of breaks(a)) {
+        const la = Math.max(raw, amin);
+        if (la + b.lvl > hi || la > amax || la > P) break;
         for (const lb of breaks(b)) {
           if (la + lb > hi) break;
           if (loose.some(([x, y]) => x > la && y > lb)) continue;
           const gap = Math.max(0, lo - la - lb);
           const upB = Math.min(gap, P - lb), upA = Math.min(gap, P - la);
           for (const [xa, xb] of gap ? [[la + gap - upB, lb + upB], [la + upA, lb + gap - upA]] : [[la, lb]]) {
-            if (xa > P || xb > P) continue;
+            if (xa > P || xb > P || xa > amax) continue;
             let cost = xa - a.lvl + xb - b.lvl;
             if (!ignoreCap && best && cost >= best.cost) continue;
             const na = holdCount(a, xa, ia), nb = holdCount(b, xb, ib);
@@ -385,11 +422,11 @@ function createEngine(DATA) {
       const at = (tree, lv) => Object.assign({}, tree, { lv, need: S });
       for (const e of E[p.idx]) {
         const { a, b } = e;
-        if (a.lvl > P || b.lvl > P || e.lo > 2 * P) continue;
+        if (e.amin > P || b.lvl > P || e.lo > 2 * P) continue;
         const M = S.filter(s => !natural(a, s) && !natural(b, s)); // neither ingredient learns these
         if (f === 1) {
           const fit = M.length ? null : fitPair(e, S, [], []);
-          if (fit) add([{ p: a, lv: fit.la }, { p: b, lv: fit.lb }]);
+          if (fit) add([{ p: a, lv: fit.la, need: S }, { p: b, lv: fit.lb, need: S }]);
           continue;
         }
         // One fused ingredient carries M, plus more of S when the levels would not fit otherwise.
@@ -403,7 +440,7 @@ function createEngine(DATA) {
             if (!fit) continue;
             const sub = recipes(x, I, f - 1)[0];
             if (!sub) continue;
-            const fused = at(sub.tree, side ? fit.lb : fit.la), other = { p: y, lv: side ? fit.la : fit.lb };
+            const fused = at(sub.tree, side ? fit.lb : fit.la), other = { p: y, lv: side ? fit.la : fit.lb, need: S };
             add(side ? [other, fused] : [fused, other]);
             break;
           }
@@ -482,6 +519,10 @@ function createEngine(DATA) {
     return solverCache.get(key);
   }
 
+  /** Whether any single fusion makes the persona at this player level. */
+  const fusable = (p, P, dlc) => p.lvl <= P && (p.special ? p.special.every(n => byName[n].lvl <= P && (dlc || !byName[n].dlc))
+    : edges(dlc)[p.idx].some(e => e.amin <= P && e.b.lvl <= P && e.lo <= 2 * P));
+
   /** Cheapest recipes for the persona itself, with nothing inherited. */
   function plainRecipes(p, P, dlc) {
     const out = [];
@@ -490,10 +531,10 @@ function createEngine(DATA) {
     if (p.special) {
       const ings = p.special.map(n => byName[n]);
       if (ings.every(q => q.lvl <= P && (dlc || !q.dlc))) add(ings.map(q => ({ p: q, lv: q.lvl })));
-    } else for (const { a, b, lo } of edges(dlc)[p.idx]) {
-      if (a.lvl > P || b.lvl > P || lo > 2 * P) continue;
-      const gap = lo - a.lvl - b.lvl, upB = Math.min(gap, P - b.lvl);
-      add([{ p: a, lv: a.lvl + gap - upB }, { p: b, lv: b.lvl + upB }]);
+    } else for (const { a, b, lo, amin } of edges(dlc)[p.idx]) {
+      if (amin > P || b.lvl > P || lo > 2 * P) continue;
+      const gap = Math.max(0, lo - amin - b.lvl), upB = Math.min(gap, P - b.lvl);
+      add([{ p: a, lv: amin + gap - upB }, { p: b, lv: b.lvl + upB }]);
     }
     return out.map(x => x.tree);
   }
@@ -573,30 +614,26 @@ function createEngine(DATA) {
     const brokenSkills = personas.some(p => p.learn.some(l => !skills[l.skill]));
     const brokenSpecials = Object.entries(DATA.specials).some(([r, l]) => !byName[r] || l.some(i => !byName[i]));
     const brokenRows = DATA.chart.table.some((row, i) => row.length !== i + 1 || row.some(r => r !== '-' && !RACES.includes(r)));
-    const makes = (a, la, b, lb) => (fuse(byName[a], la, byName[b], lb, false).result || {}).name;
+    const recipeRows = Object.values(DATA.specials).filter(l => l.length).length; // treasure demons have empty rows
     const row = (label, value, target, ok) => ({ label, value, ok: value === target && ok });
-    const rules = [
-      makes('Take-Minakata', 20, 'Omoikane', 7) === 'Rakshasa', // cross arcana
-      makes('Matador', 22, 'Valkyrie', 10) === 'Rakshasa', // same arcana downgrade
-      makes('Rangda', 50, 'Barong', 63) === 'Shiva', // two-ingredient special
-      makes('Pixie', 2, 'Pixie', 9) === undefined,
-      [5, 6, 9, 12, 24, 32, 42].map(capFor).join() === '1,2,3,4,5,6,8',
-      sourcesOf['Apt Pupil'][0].p.name === 'Archangel' && sourcesOf['Apt Pupil'][0].lv === 15,
-      Object.keys(DATA.party).every(n => !byName[n])
-    ];
+    const rules = DATA.samples.map(([a, la, b, lb, made]) => ((fuse(byName[a], la, byName[b], lb, false).result || {}).name || null) === made).concat([
+      DATA.capTable.every(([min, max]) => capFor(min) === max && (!min || capFor(min - 1) < max)),
+      Object.keys(DATA.party).every(n => !byName[n]),
+      !TREASURE || TREASURE.table.length === TREASURE.races.length && TREASURE.elems.every(n => byName[n])
+    ]);
     const pass = rules.filter(Boolean).length;
     return [
       row('Personas', names.length, want.personas, !brokenSkills),
       row('Skills', Object.keys(DATA.skills).length, want.skills, true),
       row('Chart rows', DATA.chart.table.length, want.chartRows, !brokenRows),
-      row('Special recipes', Object.keys(DATA.specials).length, want.specials, !brokenSpecials),
+      row('Special recipes', recipeRows, want.specials, !brokenSpecials),
       row('DLC Personas', dlcNames.size, want.dlc, [...dlcNames].every(n => byName[n])),
       { label: 'Rule tests', value: pass + '/' + rules.length, ok: pass === rules.length }
     ];
   }
 
   return { MAX_SLOTS, skills, personas, byName, learnable, sourcesOf, knownAt, capFor, skillsNeededFor, typeAllows, fuse, threshold,
-    edges, reachLevel, skillOptions, verify, solver, plainRecipes, evaluate, cheapestLevel, validate, nodeSkills, nodeUps, levelUps,
+    edges, reachLevel, skillOptions, verify, solver, fusable, plainRecipes, evaluate, cheapestLevel, validate, nodeSkills, nodeUps, levelUps,
     usable: dlc => ctx(dlc).usable };
 }
 if (typeof module !== 'undefined') module.exports = { createEngine };

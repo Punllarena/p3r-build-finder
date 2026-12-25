@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { loadData } from '../src/data.mjs';
 const { createEngine } = createRequire(import.meta.url)('../src/engine.js');
-const DATA = loadData(), E = createEngine(DATA), N = E.byName;
+const GAMES = loadData(), ENGINES = Object.fromEntries(Object.entries(GAMES).map(([id, d]) => [id, createEngine(d)]));
+const DATA = GAMES.p3r, E = ENGINES.p3r, N = E.byName; // E and N are Persona 3 Reload unless a test loops over the games
 
-test('load validation passes', () => { for (const r of E.validate()) assert.ok(r.ok, r.label); });
+for (const [id, X] of Object.entries(ENGINES)) test(id + ' load validation passes', () => { for (const r of X.validate()) assert.ok(r.ok, r.label + ' ' + r.value); });
 
 test('fusion rules', () => {
   const f = E.fuse(N['Take-Minakata'], 20, N.Omoikane, 7, false);
@@ -19,27 +20,27 @@ test('fusion rules', () => {
   }
 });
 
-test('edge index agrees with fuse() at every level sum', () => {
+for (const [id, X] of Object.entries(ENGINES)) test(id + ' edge index agrees with fuse() at sampled levels', () => {
   for (const dlc of [false, true]) {
-    const ed = E.edges(dlc), U = E.usable(dlc), seen = new Map();
+    const ed = X.edges(dlc), U = X.usable(dlc), seen = new Map();
     ed.forEach((l, r) => l.forEach(e => {
-      const k = e.a.idx + '|' + e.b.idx;
+      const k = Math.min(e.a.idx, e.b.idx) + '|' + Math.max(e.a.idx, e.b.idx);
       if (!seen.has(k)) seen.set(k, []);
-      seen.get(k).push([r, e.lo, e.hi]);
+      seen.get(k).push([r, e]);
     }));
     for (let i = 0; i < U.length; i++) for (let j = i + 1; j < U.length; j++) {
       const a = U[i], b = U[j], list = seen.get(a.idx + '|' + b.idx) || [];
-      for (let s = a.lvl + b.lvl; s <= 198; s += 3) {
-        const la = Math.min(99, s - b.lvl), lb = s - la, f = E.fuse(a, la, b, lb, dlc);
+      for (let s = a.lvl + b.lvl; s <= 198; s += 3) for (const la of [Math.min(99, s - b.lvl), Math.max(a.lvl, s - 99)]) {
+        const lb = s - la, f = X.fuse(a, la, b, lb, dlc);
         if (f.kind === 'special') continue;
-        const hit = list.filter(([, lo, hi]) => lo <= s && s <= hi).map(h => h[0]);
+        const hit = list.filter(([, e]) => { const n = e.a === a ? la : lb; return e.lo <= s && s <= e.hi && e.amin <= n && n <= e.amax; }).map(h => h[0]);
         assert.deepEqual(hit, f.result ? [f.result.idx] : [], a.name + la + ' ' + b.name + lb);
       }
     }
   }
 });
 
-test('single-skill reach table agrees with the solver, and every recipe verifies', () => {
+for (const [id, E] of Object.entries(ENGINES)) test(id + ' single-skill reach table agrees with the solver, and every recipe verifies', () => {
   let n = 0, none = 0;
   for (const P of [10, 20, 33, 50, 75, 99]) for (let i = P % 4; i < E.usable(false).length; i += 4) {
     const p = E.usable(false)[i];
@@ -55,12 +56,12 @@ test('single-skill reach table agrees with the solver, and every recipe verifies
   console.log('single-skill recipes verified', n, 'unreachable', none);
 });
 
-test('multi-skill solver: direct answers match brute force; all recipes verify', () => {
+for (const [id, E] of Object.entries(ENGINES)) test(id + ' multi-skill solver: direct answers match brute force; all recipes verify', () => {
   let rnd = 7;
   const R = n => (rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) % n;
   let found = 0, fail = 0, slow = 0;
   for (let k = 0; k < 300; k++) {
-    const P = 12 + R(70), U = E.usable(false).filter(p => p.lvl <= P && !p.special), p = U[R(U.length)];
+    const P = 12 + R(70), U = E.usable(false).filter(p => p.lvl <= P && !p.special && !p.treasure), p = U[R(U.length)];
     const opts = E.skillOptions(p, P, false, p.lvl).options.filter(o => o.fusions === 1);
     if (opts.length < 3) continue;
     const S = [...new Set(Array.from({ length: 2 + R(3) }, () => opts[R(opts.length)].skill.name))];
@@ -68,9 +69,9 @@ test('multi-skill solver: direct answers match brute force; all recipes verify',
     slow = Math.max(slow, performance.now() - t0);
     let brute = false; // every pair at every legal level combination
     outer: for (const e of E.edges(false)[p.idx]) for (let la = e.a.lvl; la <= P; la++) for (let lb = e.b.lvl; lb <= P; lb++) {
-      if (la + lb < e.lo || la + lb > e.hi) continue;
+      if (la + lb < e.lo || la + lb > e.hi || la < e.amin || la > e.amax) continue;
       const ka = E.knownAt(e.a, la), kb = E.knownAt(e.b, lb);
-      if (E.capFor(ka.length + kb.length) >= S.length && S.every(s => ka.includes(s) || kb.includes(s))) { brute = true; break outer; }
+      if (E.capFor(Math.min(8, ka.length) + Math.min(8, kb.length)) >= S.length && S.every(s => ka.includes(s) || kb.includes(s))) { brute = true; break outer; }
     }
     assert.equal(!!r && r.fusions === 1, brute, p.name + ' ' + S + ' P' + P);
     if (r) { found++; for (const t of r.list) assert.ok(E.verify(t, P, false).ok, p.name + ' ' + S); } else fail++;
@@ -78,7 +79,7 @@ test('multi-skill solver: direct answers match brute force; all recipes verify',
   console.log('sets solved', found, 'unsolved', fail, 'slowest ms', slow.toFixed(0));
 });
 
-test('special recipes with inherited skills verify', () => {
+for (const [id, E] of Object.entries(ENGINES)) test(id + ' special recipes with inherited skills verify', () => {
   let n = 0;
   for (const p of E.personas.filter(x => x.special)) for (const P of [p.lvl, 99]) {
     const opts = E.skillOptions(p, P, true, p.lvl).options.filter(o => o.fusions);
@@ -90,6 +91,19 @@ test('special recipes with inherited skills verify', () => {
     }
   }
   console.log('special recipes verified', n);
+});
+
+test('p5r rules: base levels, treasure demons, traits', () => {
+  const X = ENGINES.p5r, M = X.byName, pair = X.edges(false).flatMap((l, r) => l.filter(e => !e.b.treasure).slice(0, 1).map(e => [X.personas[r], e]));
+  for (const [r, e] of pair) for (const lv of [e.a.lvl, 99]) assert.equal(X.fuse(e.a, lv, e.b, 99, false).result, r, 'training must not change ' + r.name);
+  assert.ok(M.Regent.treasure && !X.plainRecipes(M.Regent, 99, false).length);
+  assert.deepEqual([5, 6, 8, 9, 12, 13, 23, 24].map(X.capFor), [1, 2, 2, 3, 3, 4, 4, 5]);
+  assert.equal(M.Regent.learn.length, 8); assert.equal(M.Abaddon.trait, 'Mouth of Savoring');
+  assert.ok(X.personas.every(p => p.learn.every(l => X.skills[l.skill].elem !== 'tra')));
+  assert.equal(M.Loa.unlock, 'Unlocked Third Semester'); assert.ok(!X.usable(false).some(p => p.name === 'Izanagi Picaro'));
+  let used = 0;
+  for (const p of X.usable(false).filter(p => !p.special && !p.treasure)) for (const t of X.plainRecipes(p, 99, false)) if (t.ings.some(i => i.p.treasure)) { used++; assert.ok(X.verify(t, 99, false).ok); }
+  console.log('plain recipes that use a treasure demon', used);
 });
 
 test('acceptance: level gates and DLC', () => {

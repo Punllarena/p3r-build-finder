@@ -59,7 +59,7 @@ let apt = await run(`row('Apt Pupil')`); ok(apt && !apt.disabled && /Archangel L
 // a full Persona that learns another skill
 await run(`document.getElementById('clear').click()`);
 await run(`(async () => { expand(); for (const n of ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost']) await tick(n); })()`);
-const slotNames = `$$('.slots li').map(x => x.firstChild.firstChild.textContent)`;
+const slotNames = `$$('.slots li').map(x => (x.querySelector('button > span') || x).textContent)`;
 let l = await run('build()'), has8 = await run(slotNames);
 ok(/Legal/.test(l) && /learns Getsu-ei/.test(l) && has8.length === 8, 'a full Persona offers a skill to forget', l);
 const swapTo = v => run(`(async () => { const s = document.querySelector('.swap select'); s.focus(); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); await w(300); return document.activeElement === document.querySelector('.swap select'); })()`);
@@ -87,7 +87,7 @@ ok(await run(`$$('#want-list button').length`) === 3 && await run(`document.quer
 await run(`document.getElementById('clear').click()`); await sleep(400); ok(await run(`$$('.slots .inh').length`) === 0 && !await run(`document.getElementById('suggest')`), 'Clear empties it, and nothing is suggested');
 await run(`set('want', 'Media')`); await run(`set('want', 'tarukaja')`); await run(`(async () => { for (const i of [0, 4]) if (document.getElementById('fav-' + i).checked) document.getElementById('fav-' + i).click(); document.getElementById('fav-3').click(); await w(300); })()`);
 const first = await run(`flat(document.querySelector('.pc').innerText)`); ok(/2 of 2 · Ag/.test(first), 'Personas that hold every wanted skill come first', first); console.log(' ', first);
-await run(`document.querySelector('.pc').click()`); await sleep(400); ok(/Legal/.test(await run(`document.getElementById('verdict').innerText`)) && await run(`$$('.slots button').map(b => b.firstChild.textContent).filter(s => ['Media', 'Tarukaja'].includes(s)).length`) === 2, 'the build holds the wanted skills', await run('build()'));
+await run(`document.querySelector('.pc').click()`); await sleep(400); ok(/Legal/.test(await run(`document.getElementById('verdict').innerText`)) && await run(`$$('.slots button > span:first-of-type').map(b => b.textContent).filter(s => ['Media', 'Tarukaja'].includes(s)).length`) === 2, 'the build holds the wanted skills', await run('build()'));
 await run(`set('want', 'Debilitate')`); l = await run('build()'); ok(/Not legal/.test(l) && /Debilitate unlocks at Lv/.test(l), 'an impossible wish says why', l); await shot('custom');
 await run(`(() => { const i = document.getElementById('want'); i.focus(); i.value = 'Nope'; })()`); await key('Enter', 13); await run(`document.getElementById('controls').requestSubmit()`); ok(/No inheritable skill/.test(await run(`document.getElementById('want-err').textContent`)), 'an unknown skill name explains itself');
 await run(`document.querySelector('[data-drop="Debilitate"]').click()`); await sleep(300); ok(/Legal/.test(await run(`document.getElementById('verdict').innerText`)), 'removing it makes the build legal again');
@@ -104,11 +104,24 @@ ok(!await has('Izanagi'), 'DLC off hides Izanagi'); await run(`set('dlc', true)`
 await run(`set('level', '')`); ok(/1 to 99/.test(await run(`document.getElementById('level-err').textContent`)), 'empty level explains itself');
 await run(`document.getElementById('about-open').click()`); await sleep(200); await shot('about'); ok(await run(`document.getElementById('about').open`), 'data and rules open'); await run(`document.getElementById('about-close').click()`);
 
+// the other two games
+await run(`set('game-p3e', true)`); await run(`set('arch-phys', true)`);
+ok(await run(`document.title === 'P3R Build Finder' && $$('#checks .bad').length === 0`), 'Episode Aigis loads and its data checks pass'); console.log(' ', (await run('names()')).slice(0, 6).join(', ')); await shot('aigis');
+await run(`set('level', 1)`); ok(/from 2 to 99/.test(await run(`document.getElementById('level-err').textContent`)), 'Episode Aigis explains that no Persona exists at Lv 1');
+await run(`set('game-p5r', true)`); await run(`set('arch-phys', true)`); await run(`set('level', 30)`);
+ok(await run(`document.title === 'P5R Build Finder' && document.querySelector('h1').textContent === 'P5R Build Finder' && $$('#checks .bad').length === 0`), 'Persona 5 Royal loads and its data checks pass'); console.log(' ', (await run('names()')).slice(0, 6).join(', ')); await shot('p5r');
+ok(await run(`['Psy', 'Nuke', 'Gun', 'Bless', 'Curse'].every(x => $$('#el option').some(o => o.textContent === x)) && !$$('#el option').some(o => o.textContent === 'Slash')`), 'type filter lists P5R types only');
+await run(`pickP('Orthrus')`); ok(/Trait/.test(await run(`tipText(document.getElementById('about-p'))`)), 'P5R tooltips show the trait'); ok(!(await run('names()')).includes('Regent'), 'treasure demons are not listed as builds');
+ok(await run(`$$('.audit').every(a => !/Level reached/.test(tipText(a)) || /base levels/.test(tipText(a)))`), 'P5R working uses base levels');
+ok(await run(`$$('.ei').length > 20 && $$('.ei').every(i => { const u = i.querySelector('use'), t = document.querySelector(u.getAttribute('href')); return t && t.innerHTML.length > 40 && getComputedStyle(i).color !== getComputedStyle(document.body).color; })`), 'every element icon resolves and has its own colour');
+await run(`document.getElementById('clear').click()`); await run(`set('q', 'Regent')`); await sleep(200); const byRegent = await run(`$$('.sk:not(.off) input').map(i => i.dataset.s)`); console.log(' ', 'inheritable from Regent:', byRegent.join(', ')); await run(`set('q', '')`);
+await run(`set('game-p3r', true)`); ok(await run(`document.getElementById('level').value !== '30'`), 'each game keeps its own level');
+
 let combos = 0, legal = 0, deep = 0; const wrong = [];
-for (const lv of [5, 23, 47, 71, 99]) for (const a of ['autosup', 'phys', 'healer', 'elemutil', 'elemspec', 'debuff', 'sp', 'almighty']) {
-  const r = await run(`(async () => { const a = document.getElementById('arch-${a}'); if (!a.checked) a.click(); await set('level', ${lv}); const b = document.querySelector('.steps').getBoundingClientRect().bottom; return [document.getElementById('verdict').innerText.trim(), $$('.step .bad').length, b <= innerHeight, build()]; })()`);
-  combos++; if (r[0] === 'Legal' && !r[1]) legal++; else wrong.push([lv, a, r[3].slice(0, 200)]); if (r[2]) deep++;
-}
+for (const game of ['p3e', 'p5r', 'p3r']) { await run(`set('game-${game}', true)`); for (const lv of [5, 23, 47, 71, 99]) for (const a of ['autosup', 'phys', 'healer', 'elemutil', 'elemspec', 'debuff', 'sp', 'almighty']) {
+  const r = await run(`(async () => { const a = document.getElementById('arch-${a}'); if (!a.checked) a.click(); await set('level', ${lv}); const b = document.querySelector('.steps') ? document.querySelector('.steps').getBoundingClientRect().bottom : 0; return [document.getElementById('verdict').innerText.trim(), $$('.step .bad').length, b <= innerHeight, build()]; })()`);
+  combos++; if (r[0] === 'Legal' && !r[1]) legal++; else wrong.push([game, lv, a, r[3].slice(0, 200)]); if (r[2]) deep++;
+} }
 ok(legal === combos, `suggested build legal for ${legal} of ${combos} settings`, JSON.stringify(wrong.slice(0, 4))); console.log(` whole recipe on screen without scrolling at 1440 x 900 in ${deep} of ${combos}`);
 
 await run(`set('arch-custom', true)`);

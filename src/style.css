@@ -32,6 +32,7 @@ button, input, select { font: inherit; color: inherit; }
 #controls { background: var(--panel); border-bottom: 1px solid var(--line); padding-block: 9px 10px; display: grid; gap: 9px; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; }
 .brand { display: flex; gap: 10px; align-items: center; margin-right: auto; }
+[data-game="p5r"] .moon { display: none; }
 .moon { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 36% 32%, #fff3c4, var(--moon) 55%, #d9ae3c); flex: none; }
 input[type="number"], input[type="search"], input[type="text"], select { background: var(--night); border: 1px solid var(--line); border-radius: 4px; padding: 4px 9px; min-height: 34px; min-width: 0; }
 ::placeholder { color: var(--dim); opacity: 1; }
@@ -126,7 +127,7 @@ input[type="checkbox"] { accent-color: var(--moon); width: 17px; height: 17px; m
 /* skills */
 .filters { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 6px; margin-block: 6px; }
 .sk { display: flex; align-items: center; border-radius: 4px; }
-.sk label { flex: 1; min-width: 0; display: grid; grid-template-columns: 17px minmax(0, 1fr) 76px 52px 64px; gap: 0 8px; align-items: center; min-height: 32px; padding: 3px 7px; cursor: pointer; }
+.sk label { flex: 1; min-width: 0; display: grid; grid-template-columns: 17px 20px minmax(0, 1fr) 58px 64px; gap: 0 8px; align-items: center; min-height: 32px; padding: 3px 7px; cursor: pointer; }
 .sk:hover { background: var(--panel); }
 .sk.on { background: var(--raise); }
 .sk .name { font-weight: 600; line-height: 1.15; }
@@ -136,8 +137,9 @@ input[type="checkbox"] { accent-color: var(--moon); width: 17px; height: 17px; m
 .route.direct { color: var(--ok); } .route.chain { color: var(--cyan); } .route.lock { color: var(--moon); }
 .sk.off .name { color: var(--dim); font-weight: 400; } .sk.off label { cursor: not-allowed; }
 .sk .i { display: none; }
-.el { display: inline-flex; align-items: center; gap: 5px; }
-.el::before { content: ""; width: 8px; height: 8px; background: var(--c, #9fb2c8); transform: skewX(-14deg); flex: none; }
+/* Element icons from the fusion tool; build.mjs adds a colour class for each. */
+.ei { width: 20px; height: 20px; flex: none; vertical-align: -5px; }
+.dim .ei, #tip .ei { width: 17px; height: 17px; vertical-align: -4px; }
 details > summary { cursor: pointer; font: 600 17px/1.2 var(--display); color: var(--cyan); padding: 8px 4px; }
 summary:hover { color: var(--ink); }
 
@@ -175,7 +177,7 @@ code { overflow-wrap: anywhere; font-size: 13px; }
   .cols { grid-template-columns: minmax(0, 1fr); }
   #personas { grid-row: auto; }
   input, select { font-size: 16px; }
-  .brand { width: 100%; }
+  .brand, #games { width: 100%; }
   .bar { gap: 6px 16px; }
   .level { flex: 1; flex-wrap: nowrap; }
   .level:has(.err:not(:empty)) { flex-wrap: wrap; }
@@ -187,7 +189,7 @@ code { overflow-wrap: anywhere; font-size: 13px; }
   .step.many { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .step.many .plus { display: none; }
   .swap { grid-template-columns: minmax(0, 1fr); }
   .pc { min-height: 44px; } .sk label { min-height: 42px; }
-  .sk label { grid-template-columns: 17px minmax(0, 1fr) 66px 60px; } .sk .cost { display: none; }
+  
   main { padding-bottom: 72px !important; }
   .jump { position: fixed; inset: auto 0 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--raise); border-top: 1px solid var(--line);
     color: var(--ink); text-decoration: none; font-weight: 600; padding: 11px max(16px, env(safe-area-inset-right, 0px)) calc(11px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }

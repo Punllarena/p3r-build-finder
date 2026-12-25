@@ -9,12 +9,14 @@
     <symbol id="i-makes" viewBox="0 0 16 16"><path d="M2.5 8h10.5M9 4l4 4-4 4"/></symbol>
     <symbol id="i-prev" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
     <symbol id="i-next" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+    <!--ELEMENT ICONS-->
   </defs>
 </svg>
 
 <form id="controls" aria-label="Your build">
   <div class="bar wrap">
-    <div class="brand"><span class="moon" aria-hidden="true"></span><h1>P3R Build Finder</h1></div>
+    <div class="brand"><span class="moon" aria-hidden="true"></span><h1><span id="game-short">P3R</span> Build Finder</h1></div>
+    <fieldset class="chips" id="games"></fieldset>
     <div class="level">
       <label for="level">Level</label>
       <input type="number" id="level" min="1" max="99" step="1" inputmode="numeric" required aria-describedby="level-err">

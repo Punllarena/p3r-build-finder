@@ -1,32 +1,50 @@
 // Page wiring: reads the controls, asks the engine and ranker, and renders.
 (function () {
-  const E = createEngine(DATA), R = createRanker(E, DATA);
+  let DATA, E, R, state; // the game in use; see setGame()
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const STATS = ['St', 'Ma', 'En', 'Ag', 'Lu'];
-  const COLOR = { sla: '#d9c7a3', str: '#c9a27c', pie: '#b7c4a0', fir: '#ff8a5c', ice: '#8fd8ff', ele: '#ffe066', win: '#7fe0a0', lig: '#fff2b8', dar: '#b08cff',
-    alm: '#e6e6f5', ail: '#e58bd0', rec: '#8af0c4', sup: '#7fb0ff', pas: '#9fb2c8' };
   const icon = (n, cls) => '<svg class="ic' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const mark = ok => icon(ok ? 'ok' : 'no', ok ? 'ok' : 'bad') + '<span class="sr">' + (ok ? 'pass' : 'fail') + '</span>';
-  const elTag = e => '<small class="el" style="--c:' + COLOR[e] + '">' + R.ELEM[e] + '</small>';
+  const elIcon = (e, quiet) => '<svg class="ei e-' + e + '" ' + (quiet ? 'aria-hidden="true"' : 'role="img" aria-label="' + R.ELEM[e] + '"') + '><use href="#e-' + e + '"/></svg>';
+  const elWord = e => elIcon(e, true) + ' ' + R.ELEM[e];
   const tipAttr = (html, side) => ' data-tip="' + esc(html) + '"' + (side ? ' data-side="' + side + '"' : '');
   const line = (label, text) => '<div><span class="dim">' + label + '</span> ' + text + '</div>';
   const phone = matchMedia('(max-width: 759px)');
 
   /* ---------- state ---------- */
-  const state = { level: 20, arch: 'phys', dlc: false, element: 'auto', favour: [], want: [],
-    persona: null, pinned: false, keep: null, forget: {}, S: [], auto: true, shown: phone.matches ? 4 : 20, recipe: 0, q: '', el: '', open: {} };
-  const KEYS = ['level', 'arch', 'dlc', 'favour', 'want'];
-  try {
-    const old = JSON.parse(localStorage.getItem('p3r-build-finder') || '{}');
-    if (old.level >= 1 && old.level <= 99 && R.ARCHETYPES[old.arch]) for (const k of KEYS) if (typeof old[k] === typeof state[k]) state[k] = old[k];
-    state.want = [].concat(state.want).filter(s => E.sourcesOf[s] && !E.skills[s].unique).slice(0, E.MAX_SLOTS);
-    state.favour = [].concat(state.favour).filter(i => STATS[i]);
-  } catch (e) { /* storage is a convenience only */ }
-  const save = () => { try { localStorage.setItem('p3r-build-finder', JSON.stringify(Object.fromEntries(KEYS.map(k => [k, state[k]])))); } catch (e) { /* same */ } };
+  const START = { p3r: 20, p3e: 30, p5r: 20 };
+  const fresh = id => ({ game: id, level: START[id], arch: 'phys', dlc: false, element: 'auto', favour: [], want: [],
+    persona: null, pinned: false, keep: null, forget: {}, S: [], auto: true, shown: phone.matches ? 4 : 20, recipe: 0, q: '', el: '', open: {} });
+  const KEYS = ['level', 'arch', 'dlc', 'favour', 'want'], slot = id => id + '-build-finder';
+  const lowest = () => E.usable(false)[0].lvl;
+  function restore() {
+    try {
+      const old = JSON.parse(localStorage.getItem(slot(state.game)) || '{}');
+      if (old.level >= lowest() && old.level <= 99 && R.ARCHETYPES[old.arch]) for (const k of KEYS) if (typeof old[k] === typeof state[k]) state[k] = old[k];
+      state.want = [].concat(state.want).filter(s => E.sourcesOf[s] && !E.skills[s].unique).slice(0, E.MAX_SLOTS);
+      state.favour = [].concat(state.favour).filter(i => STATS[i]);
+    } catch (e) { /* storage is a convenience only */ }
+  }
+  const save = () => { try { localStorage.setItem(slot(state.game), JSON.stringify(Object.fromEntries(KEYS.map(k => [k, state[k]])))); localStorage.setItem('build-finder-game', state.game); } catch (e) { /* same */ } };
 
-  let env, rows, skillsView, verdict, timer;
+  /** Switch game. Each game keeps its own engine, and its own level, archetype and wishes. */
+  const engines = {};
+  function setGame(id) {
+    clearTimeout(timer); clearTimeout(wait);
+    DATA = GAMES[id];
+    if (!engines[id]) { const e = createEngine(DATA); engines[id] = [e, createRanker(e, DATA)]; }
+    [E, R] = engines[id];
+    state = fresh(id);
+    restore();
+    document.documentElement.dataset.game = id;
+    document.title = DATA.short + ' Build Finder';
+    renderStatic();
+    updateAll();
+  }
+
+  let env, rows, skillsView, verdict, timer, wait;
   const custom = () => state.arch === 'custom';
   const keepLevel = () => Math.min(state.level, Math.max(state.persona.lvl, state.keep === null ? state.level : state.keep));
 
@@ -99,13 +117,13 @@
   const typeLabel = p => p.inherits.replace(/([A-Z])$/, ' $1').replace(/^./, c => c.toUpperCase());
   const RES = { w: 'Weak to', z: 'Weak to', s: 'Resists', t: 'Resists', n: 'Nulls', r: 'Repels', d: 'Drains' };
   function personaTip(p, row) {
-    const res = {}, native = E.knownAt(p, state.level), blocked = DATA.config.inheritElems.filter(e => !E.typeAllows(p, { elem: e })).map(e => R.ELEM[e]);
-    [...p.resists].forEach((c, i) => { if (RES[c]) (res[RES[c]] = res[RES[c]] || []).push(R.ELEM[DATA.config.resistElems[i]]); });
+    const res = {}, native = E.knownAt(p, state.level), blocked = DATA.config.inheritElems.filter(e => !E.typeAllows(p, { elem: e })).map(elWord);
+    [...p.resists].forEach((c, i) => { if (RES[c]) (res[RES[c]] = res[RES[c]] || []).push(elWord(DATA.config.resistElems[i])); });
     return '<div class="stats">' + STATS.map((s, i) => '<span>' + s + '<b>' + p.stats[i] + '</b>+' + p.growth[i] + '</span>').join('') + '</div><div class="dim">Base stats, with growth weight below</div>' +
       (row && row.why ? '<div>' + esc(row.why) + '</div>' : '') +
       line('Knows at Lv ' + state.level, esc(native.join(', ')) + ' (' + plural(Math.max(0, E.MAX_SLOTS - native.length), 'free slot') + ')') +
       line('Inherit type', typeLabel(p) + (blocked.length ? ', blocks ' + blocked.join(', ') : ', blocks nothing')) +
-      Object.entries(res).map(([k, v]) => line(k, v.join(', '))).join('') + (p.special ? line('Made by', 'special recipe') : '') + (p.unlock ? line('Unlock', esc(p.unlock)) : '') + (p.dlc ? line('From', 'DLC') : '');
+      Object.entries(res).map(([k, v]) => line(k, v.join(', '))).join('') + (p.trait ? line('Trait', esc(p.trait) + '. ' + esc(E.skills[p.trait].desc)) : '') + (p.special ? line('Made by', 'special recipe') : '') + (p.unlock ? line('Unlock', esc(p.unlock)) : '') + (p.dlc ? line('From', 'DLC') : '');
   }
   function renderPersonas() {
     const core = R.coreNote(env), focus = R.focusStats(env);
@@ -118,7 +136,7 @@
 
   /* ---------- skills ---------- */
   const sourceText = (list, max) => list.slice(0, max).map(x => esc(x.p.name) + ' Lv ' + x.lv).join(', ') + (list.length > max ? ' and ' + (list.length - max) + ' more' : '');
-  const skillLine = s => '<div class="dim">' + R.ELEM[s.elem] + (s.passive ? ', no cost' : ', ' + s.cost + ', ' + esc(s.target.toLowerCase())) + '</div><div>' + esc(s.desc) + '</div>';
+  const skillLine = s => '<div class="dim">' + elWord(s.elem) + (s.passive ? ', no cost' : ', ' + s.cost + ', ' + esc(s.target.toLowerCase())) + '</div><div>' + esc(s.desc) + '</div>';
   function skillTip(o) {
     const from = o.fusions === 1 ? o.directFrom : o.open, rest = o.open.filter(x => !from.includes(x));
     return '<b>' + esc(o.skill.name) + '</b>' + skillLine(o.skill) + (o.state === 'locked' ? line('Unlocks at Lv ' + o.sourceLevel + ' from', sourceText(o.sources, 3))
@@ -132,7 +150,7 @@
     const route = usable ? (o.fusions === 1 ? '<span class="route direct">Direct</span>' : '<span class="route chain">' + o.fusions + ' steps</span>')
       : '<span class="route lock">' + icon('lock') + '<span class="sr">unlocks at </span> ' + (lv === null ? 'None' : 'Lv ' + lv) + '</span>';
     return '<li class="sk' + (on ? ' on' : '') + (usable ? '' : ' off') + '"' + tipAttr(skillTip(o), 'left') + '><label for="s-' + s.id + '"><input type="checkbox" id="s-' + s.id + '" data-s="' + esc(s.name) + '"' + (on ? ' checked' : '') +
-      (usable || on || custom() ? '' : ' disabled') + '><span class="name">' + esc(s.name) + '</span>' + elTag(s.elem) + '<small class="cost num">' + (s.passive ? '' : s.cost) + '</small>' + route + '</label>' +
+      (usable || on || custom() ? '' : ' disabled') + '>' + elIcon(s.elem) + '<span class="name">' + esc(s.name) + '</span><small class="cost num">' + (s.passive ? '' : s.cost) + '</small>' + route + '</label>' +
       '<button type="button" class="i tt" aria-label="About ' + esc(s.name) + '">' + icon('info') + '</button></li>';
   }
   function renderSkills() {
@@ -144,7 +162,7 @@
     const best = custom() || search ? open : open.filter((o, i) => i < 12 || state.S.includes(o.skill.name)), more = open.filter(o => !best.includes(o));
     const list = l => '<ul>' + l.map(skillRow).join('') + '</ul>';
     const fold = (id, title, l) => { const on = search || state.open[id]; return l.length ? '<details id="' + id + '"' + (on ? ' open' : '') + '><summary>' + title + ' (' + l.length + ')</summary>' + (on ? list(l) : '') + '</details>' : ''; };
-    const elems = ['pas', 'sla', 'str', 'pie', 'fir', 'ice', 'ele', 'win', 'lig', 'dar', 'alm', 'ail', 'rec', 'sup'];
+    const elems = ['pas'].concat(DATA.config.resistElems.filter(e => e !== 'alm'), ['alm', 'ail', 'rec', 'sup']);
     paint($('skills'), '<div class="head"><h2>Inherit</h2><span class="row">' + (custom() ? '' : '<button type="button" class="btn" id="suggest">Suggest</button>') + '<button type="button" class="btn" id="clear">Clear</button></span></div>' +
       '<div class="filters"><label class="sr" for="q">Search skills or source Personas</label><input type="search" id="q" placeholder="Search skill or source" value="' + esc(state.q) + '">' +
       '<label class="sr" for="el">Filter by type</label><select id="el"><option value="">All types</option>' + elems.map(e => '<option value="' + e + '"' + (state.el === e ? ' selected' : '') + '>' + R.ELEM[e] + '</option>').join('') + '</select></div>' +
@@ -164,8 +182,8 @@
   function recipeHtml(r) {
     const stepOf = new Map(r.check.steps.map((s, i) => [s.node, i + 1]));
     return '<ol class="steps">' + r.check.steps.map(s => {
-      const n = s.node, [a, b] = n.ings, check = id => s.checks.find(c => c.id === id), initial = E.knownAt(n.p, n.p.lvl).length;
-      const math = s.T === null ? '' : '<li><span class="dim">Level reached is (' + a.lv + ' + ' + b.lv + ') ÷ 2, rounded down, + 1 = ' + s.T + '.</span></li>';
+      const n = s.node, check = id => s.checks.find(c => c.id === id), initial = E.knownAt(n.p, n.p.lvl).length;
+      const math = s.T === null ? '' : '<li><span class="dim">Level reached is (' + s.levels.join(' + ') + ') ÷ 2, rounded down, + 1 = ' + s.T + (DATA.levelRule === 'base' ? ', from base levels' : '') + '.</span></li>';
       const others = s.checks.filter(c => !['cap', 'slots', 'type'].includes(c.id));
       return '<li class="step' + (n.ings.length > 2 ? ' many' : '') + '">' + n.ings.map(x => ingredient(x, n.inherited, stepOf)).join(icon('plus', 'plus')) + icon('makes', 'arrow') +
         '<button type="button" class="ing res tt"' + tipAttr('<b>' + esc(n.p.name) + '</b>' + line(n.p.race + ', fused at', 'Lv ' + n.p.lvl) + line('Knows', esc(E.knownAt(n.p, n.p.lvl).concat(n.inherited).join(', ')))) + '><b>' + esc(n.p.name) + '</b><span class="lvl num"><strong>Lv ' + n.p.lvl + '</strong></span></button>' +
@@ -194,7 +212,7 @@
     const slot = (s, i) => {
       const inh = v.inherited.includes(s), swap = events.find(e => e.skill === s && e.drop !== s), at = p.learn.find(l => l.skill === s);
       const how = i >= max ? 'Over the limit' : inh ? 'Inherited' : 'Native from Lv ' + at.lv + (swap ? ', replaced ' + esc(swap.drop) : '');
-      return '<li><button type="button" class="tt ' + (i >= max ? 'over' : inh ? 'inh' : 'native') + '"' + tipAttr('<b>' + esc(s) + '</b><div class="dim">' + how + '</div>' + skillLine(E.skills[s])) + '>' + esc(s) + '<span class="sr">, ' + how + '</span></button></li>';
+      return '<li><button type="button" class="tt ' + (i >= max ? 'over' : inh ? 'inh' : 'native') + '"' + tipAttr('<b>' + esc(s) + '</b><div class="dim">' + how + '</div>' + skillLine(E.skills[s])) + '>' + elIcon(E.skills[s].elem) + '<span>' + esc(s) + '</span>' + '<span class="sr">, ' + how + '</span></button></li>';
     };
     const lost = events.filter(e => v.inherited.includes(e.drop)).map(e => e.drop), notes = unlockNotes(pick && pick.tree);
     const pager = v.recipes.length > 1 ? '<span class="row"><button type="button" class="btn square" id="prev-recipe" aria-label="Previous recipe">' + icon('prev') + '</button><span class="num">' + (state.recipe + 1) + ' of ' + v.recipes.length +
@@ -204,7 +222,7 @@
         '<button type="button" class="btn verdict tt ' + (v.ok ? 'ok' : lone ? '' : 'bad') + '" id="verdict"' + tipAttr(checkList(audit)) + '>' + (lone ? '' : icon(v.ok ? 'ok' : 'no')) + word + '</button></div>' +
       (v.problems.length ? '<div class="problems">' + v.problems.map(x => '<p>' + esc(x.text) + '</p>').join('') +
         (v.cheapest === 'pending' ? '<p class="fix">Looking for the lowest level that works…</p>' : v.cheapest ? '<p class="fix">This set becomes possible at <b>Lv ' + v.cheapest + '</b>.</p>' : '') + '</div>' : '') +
-      (lone ? '<p>' + (state.level === 1 ? 'Orpheus is the only Persona at Lv 1, so there is nothing to fuse yet.' : 'No fusion makes ' + esc(p.name) + ' at Lv ' + state.level + '.') + '</p>' : '') +
+      (lone ? '<p>' + (rows.length === 1 ? esc(p.name) + ' is the only Persona at Lv ' + state.level + ', so there is nothing to fuse yet.' : 'No fusion makes ' + esc(p.name) + ' at Lv ' + state.level + '.') + '</p>' : '') +
       (shown ? '<div><div class="head"><h3>' + (pick ? 'Fusion recipe' : 'Closest route, which fails a check') + '</h3>' + pager + '</div>' + recipeHtml(shown) + '</div>' : '') +
       '<div><div class="head"><h3>Skills at Lv ' + keep + '</h3><span class="num">' + list.length + ' of ' + max + '</span></div><ol class="slots">' + list.map(slot).join('') +
         Array.from({ length: Math.max(0, max - list.length) }, () => '<li><span class="empty">Free</span></li>').join('') + '</ol></div>' +
@@ -260,43 +278,52 @@
 
   /* ---------- static parts ---------- */
   function renderStatic() {
-    const checks = E.validate(), good = checks.every(c => c.ok), n = o => Object.keys(o).length, m = DATA.meta, x = DATA.expected;
+    const checks = E.validate(), good = checks.every(c => c.ok), n = o => Object.keys(o).length, m = META, x = DATA.expected, base = DATA.levelRule === 'base', F = DATA.files;
+    $('game-short').textContent = DATA.short;
+    paint($('games'), '<legend class="sr">Game</legend>' + Object.values(GAMES).map(g => '<label class="chip"><input type="radio" name="game" value="' + g.id + '" id="game-' + g.id + '"' + (g.id === state.game ? ' checked' : '') + '><span>' + esc(g.name) + '</span></label>').join(''));
     $('about-open').innerHTML = icon(good ? 'ok' : 'no', good ? 'ok' : 'bad') + (good ? 'Data and rules' : 'Data check failed');
     $('archetypes').innerHTML = '<legend class="sr">Archetype</legend>' + Object.entries(R.ARCHETYPES).map(([k, a]) => '<label class="chip"><input type="radio" name="arch" value="' + k + '" id="arch-' + k + '"><span>' + esc(a.label) + '</span></label>').join('');
     $('element').innerHTML = '<option value="auto">Best for each Persona</option>' + R.MAGIC.map(e => '<option value="' + e + '">' + R.ELEM[e] + '</option>').join('');
     $('want-options').innerHTML = E.learnable.filter(s => !s.unique).map(s => s.name).sort().map(s => '<option value="' + esc(s) + '">').join('');
-    const files = [['demon-data.json', x.personas + ' Personas'], ['party-data.json', n(DATA.party) + ' party Personas, never fused'], ['skill-data.json', x.skills + ' skill rows'], ['fusion-chart.json', x.chartRows + ' arcana rows'],
-      ['special-recipes.json', x.specials + ' recipes'], ['demon-unlocks.json', x.dlc + ' DLC names, plus unlock conditions'], ['comp-config.json', n(DATA.config.inheritTypes) + ' inherit types'], ['docs/p3r/combat.md', n(DATA.descriptions) + ' skill descriptions, inherit cap table']];
+    const files = [[F.personas, x.personas + ' Personas'], [F.party, n(DATA.party) + ' party Personas, never fused'], [F.skills, x.skills + ' skills'], [F.chart, x.chartRows + ' arcana rows'],
+      [F.specials, x.specials + ' recipes'], [F.unlocks, x.dlc + ' DLC names, plus unlock conditions'], ['comp-config.json', n(DATA.config.inheritTypes) + ' inherit types']]
+      .concat(F.treasure ? [[F.treasure, DATA.treasure.elems.length + ' treasure demons']] : [], [[F.rules, base ? 'Fusion rules, inherit cap table' : 'Skill descriptions, inherit cap table']]);
     const bullets = l => '<ul>' + l.map(t => '<li>' + t + '</li>').join('') + '</ul>';
     $('about-body').innerHTML = '<div><h3>Checks run when this page loaded</h3><ul class="data-checks" id="checks">' + checks.map(c => '<li>' + mark(c.ok) + ' ' + c.label + ' <b class="num">' + c.value + '</b></li>').join('') + '</ul></div>' +
       '<div class="scroll"><h3>Data files</h3><table><tbody>' + files.map(f => '<tr><td><code>' + f[0] + '</code></td><td>' + esc(f[1]) + '</td></tr>').join('') + '</tbody></table>' +
-      '<p class="dim">Derived from aqiu384’s <a href="https://github.com/aqiu384/megaten-fusion-tool" target="_blank" rel="noopener">megaten-fusion-tool</a> (commit ' + m.tool.slice(0, 7) + ') and <a href="https://github.com/aqiu384/megaten-database" target="_blank" rel="noopener">megaten-database</a>, fetched ' + m.fetched + '. Fan-made, not official. Base game only.</p></div>' +
+      '<p class="dim">Derived from aqiu384’s <a href="https://github.com/aqiu384/megaten-fusion-tool" target="_blank" rel="noopener">megaten-fusion-tool</a> (commit ' + m.tool.slice(0, 7) + ') and <a href="https://github.com/aqiu384/megaten-database" target="_blank" rel="noopener">megaten-database</a>, fetched ' + m.fetched + '. Element icons are from the same tool. ' + (base ? 'Skill descriptions are generated from the skill rows. ' : '') + 'Fan-made, not official.</p></div>' +
       '<div><h3>Rules used</h3>' + bullets([
-        'Level reached is (a + b) ÷ 2, rounded down, plus 1, using the ingredients’ current levels.',
+        'Level reached is (a + b) ÷ 2, rounded down, plus 1, using the ingredients’ ' + (base ? 'base levels. Training an ingredient teaches it skills but does not change the result.' : 'current levels.'),
         'Different arcana: the chart gives the arcana, and the result is its lowest normal Persona at or above that level.',
         'Same arcana: the result is the highest normal Persona of that arcana at or below that level, excluding both ingredients.',
         'Special-recipe Personas never appear as normal results.',
         'Inherit cap by combined ingredient skills: ' + DATA.capTable.map(c => c[0] + '+ gives ' + c[1]).join(', ') + '.',
-        'Passives ignore inherit type. Almighty skills are open to every type except None.',
+        base ? 'Passive, Support and Almighty skills ignore inherit type.' : 'Passives ignore inherit type. Almighty skills are open to every type except None.',
         'A Persona holds 8 skills. When it is full and learns another, it forgets one or skips the new one. Forgetting never frees a slot during the fusion itself.',
-        'No skill cards, no fusion accidents, no skill changes.']) + '</div>' +
+        base ? 'A normal Persona fused with a treasure demon moves up or down its arcana, counted from its current level. Treasure demons can never be made by fusion.' : '',
+        'No skill cards, no fusion accidents, no skill changes.'].filter(Boolean)) + '</div>' +
       '<div><h3>Limits</h3>' + bullets([
         'Starting ingredients are assumed to be in your compendium.',
         'No recipe is shown when the level reached is above every Persona of the result arcana, or when the result would be one of the ingredients. The stated rules do not cover those cases.',
         'Exclusive skills with rank 0 in the data (Theurgy and DLC signature skills) are never offered, as in the reference tool.',
         'Chains stop at three fusions.',
-        'Archetype rankings are this app’s judgement. Levels, stats, skills and recipes come from the data.']) + '</div>';
+        state.game === 'p3e' ? 'The current-level rule and the inherit cap are the ones used for Persona 3 Reload. The repo lists no separate rules for Episode Aigis.' : '',
+        base ? 'Traits are shown but not planned. Fusion Alarms, the electric chair and Confidant bonuses are ignored, including the one that allows Personas above your level.' : '',
+        'Archetype rankings are this app’s judgement. Levels, stats, skills and recipes come from the data.'].filter(Boolean)) + '</div>';
+    $('level').min = $('level-range').min = lowest();
+    $('level-err').textContent = ''; $('level').removeAttribute('aria-invalid');
+    $('want').value = $('want-err').textContent = '';
     $('level').value = $('level-range').value = state.level;
     $('dlc').checked = state.dlc;
     $('arch-' + state.arch).checked = true;
+    $('element').value = state.element;
   }
 
   /* ---------- events ---------- */
-  let wait;
   const soon = ms => { clearTimeout(wait); wait = setTimeout(updateAll, ms || 60); };
   function setLevel(raw, from) {
-    const n = Number(raw), ok = raw !== '' && Number.isInteger(n) && n >= 1 && n <= 99;
-    $('level-err').textContent = ok ? '' : 'Enter a whole number from 1 to 99.';
+    const n = Number(raw), ok = raw !== '' && Number.isInteger(n) && n >= lowest() && n <= 99;
+    $('level-err').textContent = ok ? '' : 'Enter a whole number from ' + lowest() + ' to 99.';
     $('level').setAttribute('aria-invalid', String(!ok));
     if (!ok) return;
     state.level = n;
@@ -315,6 +342,7 @@
     const t = e.target;
     if (t.id === 'level' || t.id === 'level-range') return setLevel(t.value, t.id);
     if (t.id === 'want') return addWant(t.value, false);
+    if (t.name === 'game') return setGame(t.value);
     if (t.name === 'arch') setArch(t.value);
     else if (t.id === 'dlc') state.dlc = t.checked;
     else if (t.id === 'element') state.element = t.value;
@@ -394,6 +422,7 @@
     renderBuild();
   });
 
-  renderStatic();
-  updateAll();
+  let first = 'p3r';
+  try { first = localStorage.getItem('build-finder-game') || first; } catch (e) { /* storage is a convenience only */ }
+  setGame(GAMES[first] ? first : 'p3r');
 })();
