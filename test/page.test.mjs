@@ -28,69 +28,94 @@ let failed = 0;
 const ok = (c, label, extra = '') => { if (!c) failed++; console.log((c ? 'PASS ' : 'FAIL ') + label + (c ? '' : '  ' + extra)); };
 
 await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
-await size(1440, 1000);
+await size(1440, 900);
 await send('Page.navigate', { url: pathToFileURL(path.join(root, 'p3r-build-finder.html')).href });
 await sleep(1200);
-await run(`window.set = async (id, v) => { const e = document.getElementById(id); if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== v) e.click(); } else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); } await new Promise(r => setTimeout(r, 750)); };
-  window.names = () => [...document.querySelectorAll('#personas .nm')].map(x => x.textContent);
-  window.pickP = async n => { while (!names().includes(n) && document.getElementById('more-p')) document.getElementById('more-p').click(); [...document.querySelectorAll('.pc')].find(b => b.querySelector('.nm').textContent === n).click(); await new Promise(r => setTimeout(r, 400)); };
-  window.row = n => { const i = document.querySelector('[data-s="' + n + '"]'); return i && { text: i.closest('li').innerText.replace(/\\s+/g, ' '), disabled: i.disabled, checked: i.checked }; };
-  window.tick = async n => { document.querySelector('[data-s="' + n + '"]').click(); await new Promise(r => setTimeout(r, 300)); };
-  window.load = () => document.getElementById('loadout').innerText.replace(/\\s+/g, ' ');
-  window.expand = () => { document.querySelectorAll('[data-all]').forEach(b => b.click()); }; 0`);
-const fits = () => run(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && getComputedStyle(e).display !== 'inline' && e.clientWidth > 1).length === 0`);
+const helpers = `window.w = ms => new Promise(r => setTimeout(r, ms)); window.$$ = s => [...document.querySelectorAll(s)]; window.flat = s => s.replace(/\\s+/g, ' ').trim();
+  window.set = async (id, v) => { const e = document.getElementById(id); if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== v) e.click(); } else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); } await w(700); };
+  window.names = () => $$('#personas .nm').map(x => x.firstChild.textContent.trim());
+  window.pickP = async n => { while (!names().includes(n) && document.getElementById('more-p')) document.getElementById('more-p').click(); $$('.pc')[names().indexOf(n)].click(); await w(350); };
+  window.tipText = e => { const d = document.createElement('div'); d.innerHTML = e.closest('[data-tip]').dataset.tip; return flat(d.innerText || d.textContent); };
+  window.row = n => { const i = document.querySelector('[data-s="' + n + '"]'); return i && { text: flat(i.closest('li').innerText), tip: tipText(i), disabled: i.disabled, checked: i.checked }; };
+  window.expand = () => { for (const id of ['more', 'locked']) { const d = document.getElementById(id); if (d && !d.open) d.querySelector('summary').click(); } };
+  window.tick = async n => { document.querySelector('[data-s="' + n + '"]').click(); await w(300); };
+  window.build = () => flat(document.getElementById('build').innerText); 0`;
+await run(helpers);
+const spill = `$$('body *').filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && !/inline$/.test(getComputedStyle(e).display) && e.clientWidth > 1 && !e.closest('.sr, svg'))`;
+const fits = () => run(`document.documentElement.scrollWidth <= innerWidth && ${spill}.length === 0`);
+const inView = s => run(`(() => { const r = document.querySelector('${s}').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`);
 
-console.log(await run(`document.getElementById('checks').innerText.replace(/\\n/g, ' ')`));
-ok(await run(`document.querySelectorAll('#checks .mark-bad').length === 0 && document.querySelectorAll('#checks li').length === 6`), 'validation strip passes');
+ok(await run(`$$('#checks .bad').length === 0 && $$('#checks li').length === 6`), 'data checks pass'); console.log(' ', await run(`flat(document.getElementById('checks').textContent)`));
 await shot('desktop');
-let top = await run('names()'); console.log('Lv20 phys boss:', top.join(', '));
-ok(['Rakshasa', 'Zouchouten', 'Neko Shogun'].every(n => top.slice(0, 4).includes(n)), 'Lv 20 Physical picks', top.join());
-ok(/Legal at Lv 20/.test(await run('load()')), 'opens on a legal build');
+ok(!/Boss|Tartarus/.test(await run('document.body.innerText')), 'no "Preparing for" control left');
+let top = await run('names()'); console.log(' Lv 20 Physical:', top.slice(0, 8).join(', '));
+ok(['Rakshasa', 'Zouchouten', 'Neko Shogun'].every(n => top.slice(0, 5).includes(n)), 'Lv 20 Physical picks', top.join());
+ok(await run(`document.getElementById('verdict').innerText.trim() === 'Legal'`), 'opens on a legal build');
+ok(await inView('.steps') && await inView('.slots'), 'recipe and all slots are visible at 1440 x 900 without scrolling');
+await size(1280, 720); ok(await inView('.steps') && await inView('.slots'), 'recipe and all slots are visible at 1280 x 720', await run(`JSON.stringify([document.querySelector('.steps').getBoundingClientRect().bottom, document.querySelector('.slots').getBoundingClientRect().bottom])`)); await shot('laptop'); await size(1440, 900);
 await run(`pickP('Rakshasa')`);
-let apt = await run(`row('Apt Pupil')`); ok(apt && !apt.disabled && /Archangel Lv 15/.test(apt.text), 'Apt Pupil from Archangel Lv 15 at Lv 20', JSON.stringify(apt));
-let bossOrder = await run(`[...document.querySelectorAll('.sk .name')].slice(0, 10).map(x => x.firstChild.textContent)`);
-await run(`set('mode-block', true)`);
-let blockOrder = await run(`[...document.querySelectorAll('.sk .name')].slice(0, 10).map(x => x.firstChild.textContent)`);
-ok(bossOrder.join() !== blockOrder.join(), 'best list changes with the target'); console.log(' boss ', bossOrder.join(', ')); console.log(' block', blockOrder.join(', '));
-await run(`set('mode-boss', true)`);
+let apt = await run(`row('Apt Pupil')`); ok(apt && !apt.disabled && /Archangel Lv 15/.test(apt.tip) && /chance of dealing a critical/.test(apt.tip), 'skill tooltip has description and source', JSON.stringify(apt)); console.log(' ', apt.text, '|', apt.tip);
 
-// too many skills for the slots, then for the cap
+// a full Persona that learns another skill
 await run(`document.getElementById('clear').click()`);
 await run(`(async () => { expand(); for (const n of ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost']) await tick(n); })()`);
-let l = await run('load()'); ok(/Not legal/.test(l) && /makes 9\. A Persona holds 8/.test(l), 'over 8 slots fails with a reason', l.slice(0, 600));
-await shot('slots-fail');
-await run(`(async () => { document.getElementById('fix-slots').click(); await new Promise(r => setTimeout(r, 500)); })()`);
-l = await run('load()'); console.log(' after Keep button:', l.match(/(Legal|Not legal) at Lv \d+/)[0], (l.match(/Step 1.*/) || [''])[0].slice(0, 200));
-ok(/Legal at Lv 20/.test(l), 'lowering the kept level fixes the slots', l.slice(0, 900));
-const steps = await run(`[...document.querySelectorAll('.step')].map(s => [...s.querySelectorAll('.audit b')].map(b => b.textContent).join())`);
-ok(steps.length && steps.every(s => s === 'Result,Levels,Inherit cap,Slots,Inherit type,Sources'), 'every recipe step lists all checks', steps.join(' | '));
-await shot('recipe');
+const slotNames = `$$('.slots li').map(x => x.firstChild.firstChild.textContent)`;
+let l = await run('build()'), has8 = await run(slotNames);
+ok(/Legal/.test(l) && /learns Getsu-ei/.test(l) && has8.length === 8, 'a full Persona offers a skill to forget', l);
+const swapTo = v => run(`(async () => { const s = document.querySelector('.swap select'); s.focus(); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); await w(300); return document.activeElement === document.querySelector('.swap select'); })()`);
+ok(await swapTo('Counter'), 'choosing keeps keyboard focus'); has8 = await run(slotNames);
+ok(has8.includes('Getsu-ei') && !has8.includes('Counter'), 'forgetting Counter puts Getsu-ei in its slot', has8.join());
+await swapTo('Getsu-ei'); has8 = await run(slotNames); ok(!has8.includes('Getsu-ei') && has8.includes('Counter'), 'the new skill can be skipped', has8.join());
+await swapTo('Apt Pupil'); ok(/inherit Apt Pupil, then forget it/.test(await run('build()')), 'forgetting an inherited skill warns'); await swapTo('Counter');
+const steps = await run(`$$('.step').map(s => [flat(s.querySelector('.audit').innerText), tipText(s.querySelector('.audit')), $$('.ing').length])`);
+ok(steps.length && steps.every(s => /Inherits \d of \d.*Slots \d of 8.*Type/.test(s[0]) && ['Result', 'Levels', 'Inherit cap', 'Slots', 'Inherit type', 'Sources'].every(k => s[1].includes(k))), 'each step shows cap, slots and type, with all checks in its tooltip', JSON.stringify(steps)); console.log(' ', steps[0][1]);
+await shot('forget');
 
-await run(`set('level', 8)`); await run(`pickP('Nekomata')`); await run(`document.getElementById('clear').click()`);
-await run(`(async () => { expand(); for (const n of ['Dia', 'Bufu', 'Baisudi']) await tick(n); await new Promise(r => setTimeout(r, 900)); })()`);
-l = await run('load()'); ok(/3 inherited skills need ingredients that know 9 skills combined/.test(l) && /becomes possible at Lv 15/.test(l), 'too few ingredient skills fails with a reason and cheapest level', l.slice(0, 900));
+// tooltips: hover, keyboard, tap, Escape
+const at = async (s, type) => { const [x, y] = await run(`(() => { const r = document.querySelector('${s}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); if (type) for (const t of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1 }); await sleep(450); };
+const tipOpen = () => run(`!document.getElementById('tip').hidden`), key = async (k, c) => { for (const t of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: t, key: k, code: k, windowsVirtualKeyCode: c }); await sleep(150); };
+await at('.pc'); ok(await tipOpen(), 'hovering a Persona opens its tooltip'); await shot('tip-persona');
+ok(await run(`(() => { const r = document.getElementById('tip').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`), 'tooltip stays on screen');
+await key('Escape', 27); ok(!await tipOpen(), 'Escape closes it');
+await at('.sk:nth-child(4)'); await shot('tip-skill'); await at('h1'); ok(!await tipOpen(), 'leaving closes it');
+await at('#verdict', 'click'); await at('h1'); ok(await tipOpen(), 'a clicked tooltip stays open'); await at('h1', 'click'); ok(!await tipOpen(), 'clicking elsewhere closes it');
+await run(`document.querySelector('.ing').focus()`); await key('Tab', 9); ok(await tipOpen() && await run(`document.activeElement.getAttribute('aria-describedby') === 'tip'`), 'keyboard focus opens and describes'); await shot('tip-recipe'); await key('Escape', 27);
 
+// custom archetype
+await run(`set('arch-custom', true)`);
+ok(await run(`$$('#want-list button').length`) === 3 && await run(`document.querySelector('#build h2').textContent`) === 'Rakshasa', 'Custom starts from the current build');
+await run(`document.getElementById('clear').click()`); await sleep(400); ok(await run(`$$('.slots .inh').length`) === 0 && !await run(`document.getElementById('suggest')`), 'Clear empties it, and nothing is suggested');
+await run(`set('want', 'Media')`); await run(`set('want', 'tarukaja')`); await run(`(async () => { for (const i of [0, 4]) if (document.getElementById('fav-' + i).checked) document.getElementById('fav-' + i).click(); document.getElementById('fav-3').click(); await w(300); })()`);
+const first = await run(`flat(document.querySelector('.pc').innerText)`); ok(/2 of 2 · Ag/.test(first), 'Personas that hold every wanted skill come first', first); console.log(' ', first);
+await run(`document.querySelector('.pc').click()`); await sleep(400); ok(/Legal/.test(await run(`document.getElementById('verdict').innerText`)) && await run(`$$('.slots button').map(b => b.firstChild.textContent).filter(s => ['Media', 'Tarukaja'].includes(s)).length`) === 2, 'the build holds the wanted skills', await run('build()'));
+await run(`set('want', 'Debilitate')`); l = await run('build()'); ok(/Not legal/.test(l) && /Debilitate unlocks at Lv/.test(l), 'an impossible wish says why', l); await shot('custom');
+await run(`(() => { const i = document.getElementById('want'); i.focus(); i.value = 'Nope'; })()`); await key('Enter', 13); await run(`document.getElementById('controls').requestSubmit()`); ok(/No inheritable skill/.test(await run(`document.getElementById('want-err').textContent`)), 'an unknown skill name explains itself');
+await run(`document.querySelector('[data-drop="Debilitate"]').click()`); await sleep(300); ok(/Legal/.test(await run(`document.getElementById('verdict').innerText`)), 'removing it makes the build legal again');
+
+// caps, locks, levels, DLC
+await run(`set('arch-phys', true)`); await run(`set('level', 8)`); await run(`pickP('Nekomata')`); await run(`document.getElementById('clear').click()`);
+await run(`(async () => { expand(); for (const n of ['Dia', 'Bufu', 'Baisudi']) await tick(n); await w(900); })()`);
+l = await run('build()'); ok(/3 inherited skills need ingredients that know 9 skills combined/.test(l) && /becomes possible at Lv 15/.test(l), 'too few ingredient skills fails with a reason and cheapest level', l); await shot('cap-fail');
 await run(`set('level', 10)`); await run(`pickP('Valkyrie')`); await run('expand()');
-apt = await run(`row('Apt Pupil')`); ok(apt && apt.disabled && /Unlocks at Lv 15/.test(apt.text), 'Lv 10 shows Apt Pupil as unlocks at Lv 15', JSON.stringify(apt)); console.log(' ', apt && apt.text);
-
-await run(`set('level', 1)`); ok((await run('names()')).join() === 'Orpheus', 'Lv 1 shows only Orpheus'); console.log(' ', (await run('load()')).slice(-260)); await shot('level1');
+apt = await run(`row('Apt Pupil')`); ok(apt && apt.disabled && /Lv 15/.test(apt.text) && /Unlocks at Lv 15 from Archangel/.test(apt.tip), 'Lv 10 locks Apt Pupil until Lv 15', JSON.stringify(apt)); console.log(' ', apt.text);
+await run(`set('level', 1)`); ok((await run('names()')).join() === 'Orpheus', 'Lv 1 shows only Orpheus'); console.log(' ', await run('build()'));
 await run(`set('level', 60)`); const has = n => run(`(async () => { while (document.getElementById('more-p')) document.getElementById('more-p').click(); return names().includes('${n}'); })()`);
 ok(!await has('Izanagi'), 'DLC off hides Izanagi'); await run(`set('dlc', true)`); ok(await has('Izanagi'), 'DLC on shows Izanagi'); await run(`set('dlc', false)`);
 await run(`set('level', '')`); ok(/1 to 99/.test(await run(`document.getElementById('level-err').textContent`)), 'empty level explains itself');
+await run(`document.getElementById('about-open').click()`); await sleep(200); await shot('about'); ok(await run(`document.getElementById('about').open`), 'data and rules open'); await run(`document.getElementById('about-close').click()`);
 
-// every archetype, target and a spread of levels: suggested build is verified, nothing throws or overflows
-let combos = 0, legal = 0; const bad = [];
-for (const lv of [5, 23, 47, 71, 99]) for (const a of ['autosup', 'phys', 'healer', 'elemutil', 'elemspec', 'debuff', 'sp', 'almighty']) for (const m of ['boss', 'block']) {
-  const r = await run(`(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); for (const [i, v] of [['arch-${a}'], ['mode-${m}']]) { const e = document.getElementById(i); if (!e.checked) e.click(); } const e = document.getElementById('level'); e.value = ${lv}; e.dispatchEvent(new Event('input', { bubbles: true })); await w(600); return [document.querySelector('.verdict').textContent, document.querySelectorAll('.step .mark-bad').length, document.querySelector('.who .nm').textContent, load()]; })()`);
-  combos++; if (/^Legal/.test(r[0]) && !r[1]) legal++; else bad.push([lv, a, m, r[2], r[0], r[3].slice(0, 300)]);
+let combos = 0, legal = 0, deep = 0; const wrong = [];
+for (const lv of [5, 23, 47, 71, 99]) for (const a of ['autosup', 'phys', 'healer', 'elemutil', 'elemspec', 'debuff', 'sp', 'almighty']) {
+  const r = await run(`(async () => { const a = document.getElementById('arch-${a}'); if (!a.checked) a.click(); await set('level', ${lv}); const b = document.querySelector('.steps').getBoundingClientRect().bottom; return [document.getElementById('verdict').innerText.trim(), $$('.step .bad').length, b <= innerHeight, build()]; })()`);
+  combos++; if (r[0] === 'Legal' && !r[1]) legal++; else wrong.push([lv, a, r[3].slice(0, 200)]); if (r[2]) deep++;
 }
-ok(legal === combos, `suggested build legal for ${legal} of ${combos} settings`, JSON.stringify(bad.slice(0, 4)));
+ok(legal === combos, `suggested build legal for ${legal} of ${combos} settings`, JSON.stringify(wrong.slice(0, 4))); console.log(` whole recipe on screen without scrolling at 1440 x 900 in ${deep} of ${combos}`);
 
-for (const [w, h, n] of [[1440, 1000, 'wide'], [1100, 900, 'medium'], [820, 1000, 'tablet'], [390, 844, 'phone'], [330, 700, 'small']]) { await size(w, h, w < 500); await sleep(250); ok(await fits(), 'no overflow at ' + w + 'px', await run(`JSON.stringify([...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && getComputedStyle(e).display !== 'inline' && e.clientWidth > 1).slice(0, 5).map(e => e.className + '|' + e.id + '|' + e.tagName + '|' + e.scrollWidth + '>' + e.clientWidth))`)); if (n !== 'small') await shot(n); }
-await size(390, 844, true); await run('localStorage.clear()'); await send('Page.reload'); await sleep(1200); await shot('phone1');
-await run(`document.getElementById('skills').scrollIntoView()`); await sleep(200); await shot('phone2');
-await run(`document.getElementById('jump').click()`); await sleep(300); await shot('phone3');
-await run(`document.querySelector('.steps').scrollIntoView()`); await sleep(200); await shot('phone4');
+await run(`set('arch-custom', true)`);
+for (const [ww, h] of [[1920, 1080], [1440, 900], [1180, 800], [1000, 800], [780, 1000], [390, 844], [330, 700]]) { await size(ww, h, ww < 500); await sleep(250); ok(await fits(), 'no overflow at ' + ww + 'px', await run(`JSON.stringify(${spill}.slice(0, 5).map(e => e.className + '|' + e.id + '|' + e.tagName + '|' + e.scrollWidth + '>' + e.clientWidth))`)); if (ww === 1000) await shot('medium'); }
+await size(390, 844, true); await run('localStorage.clear()'); await send('Page.reload'); await sleep(1200); await run(helpers); await shot('phone1');
+await run(`document.getElementById('jump').click()`); await sleep(300); await shot('phone2');
+await run(`document.getElementById('skills').scrollIntoView()`); await sleep(200); await shot('phone3');
 ok(!errors.length, 'no page errors', errors.join('\n')); ok(!requests.length, 'no network requests', requests.join());
 console.log(failed ? failed + ' failed' : 'all passed');
 ws.close(); chrome.kill(); process.exit(failed ? 1 : 0);

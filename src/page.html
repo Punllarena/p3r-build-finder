@@ -1,56 +1,55 @@
-<header class="top">
-  <div class="wrap">
-    <div class="brand">
-      <span class="moon" aria-hidden="true"></span>
-      <div>
-        <h1>P3R Build Finder</h1>
-        <p class="dim">Fusion-legal Persona builds for your level. Derived from the aqiu384 data, not official.</p>
-      </div>
-    </div>
-    <ul class="checks" id="checks" aria-label="Data checks run at load"></ul>
-  </div>
-</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-ok" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+    <symbol id="i-no" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.4v3.6M8 5v.2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><path d="M4 7.2h8v6H4zM5.6 7V5.2a2.4 2.4 0 014.8 0V7"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.2l4-4 4 4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-makes" viewBox="0 0 16 16"><path d="M2.5 8h10.5M9 4l4 4-4 4"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+  </defs>
+</svg>
 
 <form id="controls" aria-label="Your build">
-  <div class="wrap">
-    <div>
-      <label class="lbl" for="level">Player level</label>
-      <div class="level-row">
-        <input type="number" id="level" min="1" max="99" step="1" inputmode="numeric" required aria-describedby="level-err">
-        <input type="range" id="level-range" min="1" max="99" aria-label="Player level slider">
-      </div>
+  <div class="bar wrap">
+    <div class="brand"><span class="moon" aria-hidden="true"></span><h1>P3R Build Finder</h1></div>
+    <div class="level">
+      <label for="level">Level</label>
+      <input type="number" id="level" min="1" max="99" step="1" inputmode="numeric" required aria-describedby="level-err">
+      <input type="range" id="level-range" min="1" max="99" aria-label="Player level slider">
       <p class="err" id="level-err" role="alert"></p>
-      <label class="toggle"><input type="checkbox" id="dlc"> Include DLC Personas</label>
     </div>
-    <fieldset class="arch">
-      <legend>Archetype</legend>
-      <div class="chips" id="archetypes"></div>
-      <div id="element-row" hidden>
-        <label class="lbl" for="element">Element</label>
-        <select id="element"></select>
-      </div>
-    </fieldset>
-    <fieldset>
-      <legend>Preparing for</legend>
-      <div class="chips two">
-        <label class="chip"><input type="radio" name="mode" value="boss" id="mode-boss"><span>Boss Battle</span></label>
-        <label class="chip"><input type="radio" name="mode" value="block" id="mode-block"><span>Tartarus Block</span></label>
-      </div>
-      <label class="sr" for="target" id="target-label">Boss name or weak element, optional</label>
-      <input type="text" id="target" list="target-list" autocomplete="off" aria-describedby="target-note">
-      <datalist id="target-list"></datalist>
-      <p class="note" id="target-note" aria-live="polite"></p>
-    </fieldset>
+    <label class="toggle"><input type="checkbox" id="dlc"> DLC</label>
+    <button type="button" class="btn quiet" id="about-open"></button>
+  </div>
+  <div class="wrap arch-row">
+    <fieldset class="chips" id="archetypes"></fieldset>
+    <label class="inline" id="element-row" hidden>Element <select id="element"></select></label>
+  </div>
+  <div class="wrap" id="custom" hidden>
+    <fieldset class="chips" id="favour"></fieldset>
+    <div class="wants">
+      <label for="want">Skills you want</label>
+      <ul id="want-list"></ul>
+      <input type="text" id="want" list="want-options" autocomplete="off" placeholder="Add a skill" aria-describedby="want-err">
+      <datalist id="want-options"></datalist>
+      <p class="err" id="want-err" role="alert"></p>
+    </div>
   </div>
 </form>
 
-<main class="wrap">
-  <div class="cols">
-    <section id="personas" aria-labelledby="personas-h"></section>
-    <section id="skills" aria-label="Inheritable skills"></section>
-    <section id="loadout" aria-labelledby="loadout-h" tabindex="-1"></section>
-  </div>
-  <details id="info"><summary>Data sources and rules used</summary><div class="info-grid" id="info-body"></div></details>
+<main class="wrap cols">
+  <section id="personas" aria-label="Personas"></section>
+  <section id="build" aria-label="Build" tabindex="-1"></section>
+  <section id="skills" aria-label="Skills to inherit"></section>
 </main>
-<a class="jump" href="#loadout" id="jump"></a>
+
+<a class="jump" href="#build" id="jump"></a>
+<div id="tip" role="tooltip" hidden></div>
+<dialog id="about" closedby="any" aria-labelledby="about-h">
+  <div class="head"><h2 id="about-h">Data and rules</h2><button type="button" class="btn" id="about-close">Close</button></div>
+  <div id="about-body"></div>
+</dialog>
 <p class="sr" id="live" aria-live="polite"></p>

@@ -101,9 +101,35 @@ test('acceptance: level gates and DLC', () => {
   assert.equal(E.usable(true).length - E.usable(false).length, 21);
 });
 
+test('level-ups replace skills once all 8 slots are full', () => {
+  const S = ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost']; // Rakshasa: 3 at fusion, then Lv 16, 18 and 20
+  const run = choose => E.levelUps(N.Rakshasa, S, 20, choose);
+  const at19 = E.levelUps(N.Rakshasa, S, 19, () => assert.fail('not full yet'));
+  assert.equal(at19.skills.length, 8); assert.equal(at19.events.length, 0);
+  const swap = run(() => 'Vacuum Slash');
+  assert.deepEqual(swap.events.map(e => [e.lv, e.skill, e.drop]), [[20, 'Getsu-ei', 'Vacuum Slash']]);
+  assert.equal(swap.skills.length, 8); assert.ok(swap.skills.includes('Getsu-ei') && !swap.skills.includes('Vacuum Slash'));
+  const skip = run((cur, incoming) => incoming);
+  assert.deepEqual(skip.skills, at19.skills);
+  assert.ok(E.evaluate(N.Rakshasa, S, 20, 20, false).ok);
+  let n = 0; // ingredients that overflow still hold what the recipe needs
+  for (const p of E.usable(false).filter(x => x.lvl > 30 && !x.special).slice(0, 40)) {
+    const o = E.skillOptions(p, 70, false, p.lvl).options.filter(x => x.fusions === 2).map(x => x.skill.name);
+    for (let i = 0; i + 3 < o.length; i += 9) {
+      const r = p.lvl <= 70 && E.solver(70, false).solve(p, o.slice(i, i + 4));
+      for (const t of r ? r.list : []) {
+        assert.ok(E.verify(t, 70, false).ok, p.name + ' ' + o.slice(i, i + 4));
+        (function walk(x) { if (x.ings) { if (x !== t) n += E.nodeUps(x).events.length; x.ings.forEach(walk); } })(t);
+      }
+    }
+  }
+  console.log('ingredient replacements exercised', n);
+});
+
 test('acceptance: failures give a reason', () => {
   const say = r => console.log(r.ok, r.problems.map(p => p.text), 'cheapest', r.cheapest);
-  const slots = E.evaluate(N.Rakshasa, ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost'], 20, 20, false);
+  const many = E.skillOptions(N.Asura, 99, false, 85).options.filter(o => o.fusions === 1).slice(0, 6).map(o => o.skill.name);
+  const slots = E.evaluate(N.Asura, many, 99, 85, false);
   assert.ok(!slots.ok && slots.problems.some(p => p.id === 'slots')); say(slots);
   const five = E.evaluate(N.Rakshasa, ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost', 'Auto Rakukaja', 'Sharp Student'], 20, 15, false);
   assert.ok(!five.ok && five.problems.some(p => p.id === 'cap')); say(five);

@@ -226,14 +226,31 @@ function createEngine(DATA) {
     return { options, blocked };
   }
 
+  /**
+   * Levels a fused persona from base to lv. With 8 skills known, each new skill either replaces one or is skipped:
+   * choose(current, incoming) returns the skill to forget, or the incoming skill itself to skip learning it.
+   */
+  function levelUps(p, inherited, lv, choose) {
+    const cur = knownAt(p, p.lvl), events = [];
+    for (const s of inherited) if (!cur.includes(s)) cur.push(s);
+    for (const l of p.learn) {
+      if (l.lv <= p.lvl || l.lv > lv || cur.includes(l.skill)) continue;
+      if (cur.length < MAX_SLOTS) { cur.push(l.skill); continue; }
+      const drop = choose(cur, l.skill);
+      events.push({ skill: l.skill, lv: l.lv, from: cur.slice(), drop });
+      if (drop !== l.skill) cur[cur.indexOf(drop)] = l.skill;
+    }
+    return { skills: cur, events };
+  }
+  /** Chooser for ingredients: never lose a skill the recipe passes on. */
+  const keeping = need => (cur, incoming) => need.includes(incoming) ? cur.find(s => !need.includes(s)) || incoming : incoming;
+
   /* ---------- recipe tree ----------
      leaf:   { p, lv }
-     fusion: { p, lv, inherited: [skill names], ings: [nodes] }   lv = level it is used at after fusing */
-  function nodeSkills(n) {
-    const k = knownAt(n.p, n.lv);
-    if (n.inherited) for (const s of n.inherited) if (!k.includes(s)) k.push(s);
-    return k;
-  }
+     fusion: { p, lv, inherited: [skill names], ings: [nodes], need }
+     lv = level it is used at after fusing; need = skills it must still know then */
+  const nodeUps = n => levelUps(n.p, n.inherited || [], n.lv, keeping(n.need || []));
+  const nodeSkills = n => nodeUps(n).skills;
 
   /** Forward check of a finished recipe tree. Uses only fuse() and the raw tables, not the solver. */
   function verify(root, P, dlc) {
@@ -264,10 +281,10 @@ function createEngine(DATA) {
       add('cap', 'Inherit cap', n.inherited.length <= cap,
         total + ' ingredient skills allow ' + cap + '; passing ' + n.inherited.length);
       const initial = knownAt(n.p, n.p.lvl);
-      const atFuse = initial.length + n.inherited.length, atUse = nodeSkills(n).length;
-      add('slots', 'Slots', atFuse <= MAX_SLOTS && atUse <= MAX_SLOTS,
+      const atFuse = initial.length + n.inherited.length, ups = nodeUps(n);
+      add('slots', 'Slots', atFuse <= MAX_SLOTS && ups.skills.length <= MAX_SLOTS,
         initial.length + ' native + ' + n.inherited.length + ' inherited = ' + atFuse + ' of ' + MAX_SLOTS +
-        (n.lv > n.p.lvl ? '; ' + atUse + ' at Lv ' + n.lv : ''));
+        (n.lv > n.p.lvl ? '; ' + ups.skills.length + ' at Lv ' + n.lv + (ups.events.length ? ' after replacing or skipping ' + ups.events.length : '') : ''));
       const bad = n.inherited.filter(s => skills[s].unique || !typeAllows(n.p, skills[s]));
       add('type', 'Inherit type', !bad.length, bad.length ? n.p.name + ' cannot inherit ' + bad.join(', ') : 'All allowed');
       const missing = n.inherited.filter(s => initial.includes(s) || !n.ings.some(i => nodeSkills(i).includes(s)));
@@ -313,7 +330,7 @@ function createEngine(DATA) {
       let n = 0;
       for (const l of p.learn) if (l.lv <= lv) n++;
       for (const s of inh) { const at = learnLv[p.idx].get(s); if (at === undefined || at > lv) n++; }
-      return n;
+      return Math.min(MAX_SLOTS, n); // past 8, a new skill replaces an old one
     }
     function acceptable(p, S) {
       if (p.lvl > P) return false;
@@ -340,7 +357,6 @@ function createEngine(DATA) {
             let cost = xa - a.lvl + xb - b.lvl;
             if (!ignoreCap && best && cost >= best.cost) continue;
             const na = holdCount(a, xa, ia), nb = holdCount(b, xb, ib);
-            if (na > MAX_SLOTS || nb > MAX_SLOTS) continue;
             if (ignoreCap) cost -= 100 * (na + nb); // looking for the fusion that comes closest to the cap
             if (best && cost >= best.cost) continue;
             if (!ignoreCap && capFor(na + nb) < S.length) continue;
@@ -366,7 +382,7 @@ function createEngine(DATA) {
 
     function solvePair(p, S, f, out) {
       const add = ings => keepBest(out, { p, lv: p.lvl, inherited: S, ings }, ignoreCap);
-      const at = (tree, lv) => Object.assign({}, tree, { lv });
+      const at = (tree, lv) => Object.assign({}, tree, { lv, need: S });
       for (const e of E[p.idx]) {
         const { a, b } = e;
         if (a.lvl > P || b.lvl > P || e.lo > 2 * P) continue;
@@ -413,9 +429,7 @@ function createEngine(DATA) {
           let pick = -1, up = Infinity;
           ings.forEach((q, i) => {
             const to = next(q, i);
-            if (to && Math.max(0, to - lv[i]) < up && holdCount(q, Math.max(lv[i], to), inh.get(q) || []) <= MAX_SLOTS) {
-              up = Math.max(0, to - lv[i]); pick = i;
-            }
+            if (to && Math.max(0, to - lv[i]) < up) { up = Math.max(0, to - lv[i]); pick = i; }
           });
           if (pick < 0) return false;
           lv[pick] += up;
@@ -430,7 +444,7 @@ function createEngine(DATA) {
       }
       const build = fused => {
         const lv = place(new Map([...fused].map(([q, tree]) => [q, tree.inherited])));
-        if (lv) keepBest(out, { p, lv: p.lvl, inherited: S, ings: ings.map((q, i) => Object.assign({ p: q }, fused.get(q), { lv: lv[i] })) });
+        if (lv) keepBest(out, { p, lv: p.lvl, inherited: S, ings: ings.map((q, i) => Object.assign({ p: q }, fused.get(q), { lv: lv[i], need: S })) });
       };
       const M = S.filter(s => !ings.some(q => natural(q, s)));
       if (f === 1) { if (!M.length) build(new Map()); return; }
@@ -484,17 +498,6 @@ function createEngine(DATA) {
     return out.map(x => x.tree);
   }
 
-  /** Highest level the persona can be kept at with these inherited skills and still fit 8 slots. */
-  function maxKeepLevel(p, S, P) {
-    let best = null;
-    for (let lv = p.lvl; lv <= P; lv++) {
-      const k = knownAt(p, lv);
-      if (k.length + S.filter(s => !k.includes(s)).length > MAX_SLOTS) break;
-      best = lv;
-    }
-    return best;
-  }
-
   /** Lowest player level at which the whole set works. A higher level never removes a route, so bisect. */
   function cheapestLevel(p, S, P, dlc) {
     let lo = Math.max(P + 1, p.lvl, ...S.map(s => reachLevel(p, s, 3, dlc))), hi = 99;
@@ -507,18 +510,18 @@ function createEngine(DATA) {
   }
 
   /** Verdict on a build: verified recipes when legal, otherwise the reasons it fails. */
-  function evaluate(p, S, P, keepLv, dlc, deferCheapest) {
-    const native = knownAt(p, keepLv);
+  function evaluate(p, S, P, keepLv, dlc, deferCheapest, choose) {
+    const native = knownAt(p, p.lvl); // what it knows the moment it is fused
     const inherited = S.filter(s => !native.includes(s));
     const total = native.length + inherited.length;
+    const ups = levelUps(p, inherited, keepLv, choose || keeping(inherited));
     const problems = [];
     const list = l => l.join(', ');
     let trees = [], nearest = null, cheapest = null;
     const lowest = () => deferCheapest ? 'pending' : cheapestLevel(p, S, P, dlc);
     if (p.lvl > P) problems.push({ id: 'level', text: p.name + ' is base Lv ' + p.lvl + '. You are Lv ' + P + '.' });
     if (p.dlc && !dlc) problems.push({ id: 'dlc', text: p.name + ' is DLC and DLC is off.' });
-    if (total > MAX_SLOTS) problems.push({ id: 'slots', keep: maxKeepLevel(p, S, P), text: native.length + ' native skills at Lv ' + keepLv +
-      ' plus ' + inherited.length + ' inherited makes ' + total + '. A Persona holds ' + MAX_SLOTS + '.' });
+    if (total > MAX_SLOTS) problems.push({ id: 'slots', text: native.length + ' native skills at fusion plus ' + inherited.length + ' inherited makes ' + total + '. A Persona holds ' + MAX_SLOTS + '.' });
     const blocked = S.filter(s => skills[s].unique || !typeAllows(p, skills[s]));
     if (blocked.length) problems.push({ id: 'type', text: p.name + "'s inherit type blocks " + list(blocked) + '.' });
     let sourceless = false;
@@ -527,7 +530,7 @@ function createEngine(DATA) {
       if (!src.length) { sourceless = true; problems.push({ id: 'source', text: s + ' has no source while DLC is off.' }); }
       else if (src[0].lv > P) problems.push({ id: 'source', text: s + ' unlocks at Lv ' + src[0].lv + ' (' + src[0].p.name + ').' });
     }
-    if (p.dlc && !dlc) return { native, inherited, total, problems, recipes: [], nearest, cheapest, ok: false };
+    if (p.dlc && !dlc) return { native, inherited, total, ups, problems, recipes: [], nearest, cheapest, ok: false };
 
     if (!S.length) trees = plainRecipes(p, P, dlc);
     else if (p.lvl <= P && !blocked.length && !sourceless) {
@@ -552,7 +555,8 @@ function createEngine(DATA) {
             problems.push({ id: 'cap', text: broken.node.inherited.length + ' inherited skills need ingredients that know ' +
               skillsNeededFor(broken.node.inherited.length) + ' skills combined. The shortest route at Lv ' + P + ' has ' + broken.total +
               ', which allows ' + broken.cap + '.' });
-          } else if (late.length) problems.push({ id: 'route', text: 'No chain of up to three fusions carries ' + list(late) + ' onto ' + p.name + ' at Lv ' + P + '.' });
+          } else if (problems.some(x => x.id === 'source')) { /* already explained */ }
+          else if (late.length) problems.push({ id: 'route', text: 'No chain of up to three fusions carries ' + list(late) + ' onto ' + p.name + ' at Lv ' + P + '.' });
           else problems.push({ id: 'route', text: 'Each skill has a route alone, but no chain of up to three fusions carries ' + list(S) + ' together at Lv ' + P + '.' });
         }
         if (S.length <= normalCap && !never.length && initial + S.length <= MAX_SLOTS) cheapest = lowest();
@@ -560,7 +564,7 @@ function createEngine(DATA) {
     } else if (p.lvl > P && !blocked.length && !sourceless) cheapest = lowest();
 
     const recipes = trees.map(tree => ({ tree, check: verify(tree, P, dlc) })).filter(r => r.check.ok);
-    return { native, inherited, total, problems, recipes, nearest, cheapest, ok: !problems.length && recipes.length > 0 };
+    return { native, inherited, total, ups, problems, recipes, nearest, cheapest, ok: !problems.length && recipes.length > 0 };
   }
 
   /* ---------- load-time validation ---------- */
@@ -592,7 +596,7 @@ function createEngine(DATA) {
   }
 
   return { MAX_SLOTS, skills, personas, byName, learnable, sourcesOf, knownAt, capFor, skillsNeededFor, typeAllows, fuse, threshold,
-    edges, reachLevel, skillOptions, verify, solver, plainRecipes, evaluate, cheapestLevel, maxKeepLevel, validate, nodeSkills,
+    edges, reachLevel, skillOptions, verify, solver, plainRecipes, evaluate, cheapestLevel, validate, nodeSkills, nodeUps, levelUps,
     usable: dlc => ctx(dlc).usable };
 }
 if (typeof module !== 'undefined') module.exports = { createEngine };

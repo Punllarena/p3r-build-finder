@@ -9,7 +9,7 @@ const must = (ok, msg) => { if (!ok) throw new Error('Data check failed: ' + msg
 export function loadData() {
   const personas = json('demon-data.json'), skills = json('skill-data.json'), chart = json('fusion-chart.json');
   const specials = json('special-recipes.json'), unlocks = json('demon-unlocks.json'), party = json('party-data.json');
-  const comp = json('comp-config.json'), enemies = json('enemy-data.json'), md = read('combat.md').split(/\r?\n/);
+  const comp = json('comp-config.json'), md = read('combat.md').split(/\r?\n/);
   const cells = l => l.split('|').slice(1, -1).map(s => s.trim());
   const section = title => {
     const i = md.findIndex(l => l.trim() === title);
@@ -60,11 +60,9 @@ export function loadData() {
   }));
   must(!chartDiffs.length, 'chart differs: ' + chartDiffs.join('; '));
 
-  const slim = {};
-  for (const [n, e] of Object.entries(enemies)) if (e.lvl) slim[n] = [e.lvl, e.area, e.resists, e.boss || / (B|P)$/.test(e.race) ? 1 : 0];
   const count = o => Object.keys(o).length;
   return {
-    personas, skills, chart, specials, unlocks, party, descriptions, capTable, enemies: slim,
+    personas, skills, chart, specials, unlocks, party, descriptions, capTable,
     config: { inheritElems: comp.inheritElems, inheritTypes: comp.inheritTypes, resistElems: comp.resistElems },
     expected: { personas: count(personas), skills: count(skills), chartRows: chart.table.length, specials: count(specials),
       dlc: count(unlocks.find(u => u.category === 'Downloadable Content').conditions) }
