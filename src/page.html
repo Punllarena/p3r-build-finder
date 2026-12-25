@@ -1,0 +1,56 @@
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <span class="moon" aria-hidden="true"></span>
+      <div>
+        <h1>P3R Build Finder</h1>
+        <p class="dim">Fusion-legal Persona builds for your level. Derived from the aqiu384 data, not official.</p>
+      </div>
+    </div>
+    <ul class="checks" id="checks" aria-label="Data checks run at load"></ul>
+  </div>
+</header>
+
+<form id="controls" aria-label="Your build">
+  <div class="wrap">
+    <div>
+      <label class="lbl" for="level">Player level</label>
+      <div class="level-row">
+        <input type="number" id="level" min="1" max="99" step="1" inputmode="numeric" required aria-describedby="level-err">
+        <input type="range" id="level-range" min="1" max="99" aria-label="Player level slider">
+      </div>
+      <p class="err" id="level-err" role="alert"></p>
+      <label class="toggle"><input type="checkbox" id="dlc"> Include DLC Personas</label>
+    </div>
+    <fieldset class="arch">
+      <legend>Archetype</legend>
+      <div class="chips" id="archetypes"></div>
+      <div id="element-row" hidden>
+        <label class="lbl" for="element">Element</label>
+        <select id="element"></select>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Preparing for</legend>
+      <div class="chips two">
+        <label class="chip"><input type="radio" name="mode" value="boss" id="mode-boss"><span>Boss Battle</span></label>
+        <label class="chip"><input type="radio" name="mode" value="block" id="mode-block"><span>Tartarus Block</span></label>
+      </div>
+      <label class="sr" for="target" id="target-label">Boss name or weak element, optional</label>
+      <input type="text" id="target" list="target-list" autocomplete="off" aria-describedby="target-note">
+      <datalist id="target-list"></datalist>
+      <p class="note" id="target-note" aria-live="polite"></p>
+    </fieldset>
+  </div>
+</form>
+
+<main class="wrap">
+  <div class="cols">
+    <section id="personas" aria-labelledby="personas-h"></section>
+    <section id="skills" aria-label="Inheritable skills"></section>
+    <section id="loadout" aria-labelledby="loadout-h" tabindex="-1"></section>
+  </div>
+  <details id="info"><summary>Data sources and rules used</summary><div class="info-grid" id="info-body"></div></details>
+</main>
+<a class="jump" href="#loadout" id="jump"></a>
+<p class="sr" id="live" aria-live="polite"></p>

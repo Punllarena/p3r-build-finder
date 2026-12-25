@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { loadData } from '../src/data.mjs';
+const { createEngine } = createRequire(import.meta.url)('../src/engine.js');
+const DATA = loadData(), E = createEngine(DATA), N = E.byName;
+
+test('load validation passes', () => { for (const r of E.validate()) assert.ok(r.ok, r.label); });
+
+test('fusion rules', () => {
+  const f = E.fuse(N['Take-Minakata'], 20, N.Omoikane, 7, false);
+  assert.equal(f.T, 14); assert.equal(f.result.name, 'Rakshasa'); assert.equal(f.kind, 'cross');
+  const g = E.fuse(N.Matador, 22, N.Valkyrie, 10, false);
+  assert.equal(g.result.name, 'Rakshasa'); assert.equal(g.kind, 'same');
+  for (let i = 0; i < DATA.chart.races.length; i++) for (let j = 0; j < i; j++) { // mirrored lookup
+    const pick = r => E.personas.find(p => p.race === r && !p.dlc);
+    const a = pick(DATA.chart.races[i]), b = pick(DATA.chart.races[j]);
+    assert.equal((E.fuse(a, a.lvl, b, b.lvl, false).result || {}).name, (E.fuse(b, b.lvl, a, a.lvl, false).result || {}).name);
+  }
+});
+
+test('edge index agrees with fuse() at every level sum', () => {
+  for (const dlc of [false, true]) {
+    const ed = E.edges(dlc), U = E.usable(dlc), seen = new Map();
+    ed.forEach((l, r) => l.forEach(e => {
+      const k = e.a.idx + '|' + e.b.idx;
+      if (!seen.has(k)) seen.set(k, []);
+      seen.get(k).push([r, e.lo, e.hi]);
+    }));
+    for (let i = 0; i < U.length; i++) for (let j = i + 1; j < U.length; j++) {
+      const a = U[i], b = U[j], list = seen.get(a.idx + '|' + b.idx) || [];
+      for (let s = a.lvl + b.lvl; s <= 198; s += 3) {
+        const la = Math.min(99, s - b.lvl), lb = s - la, f = E.fuse(a, la, b, lb, dlc);
+        if (f.kind === 'special') continue;
+        const hit = list.filter(([, lo, hi]) => lo <= s && s <= hi).map(h => h[0]);
+        assert.deepEqual(hit, f.result ? [f.result.idx] : [], a.name + la + ' ' + b.name + lb);
+      }
+    }
+  }
+});
+
+test('single-skill reach table agrees with the solver, and every recipe verifies', () => {
+  let n = 0, none = 0;
+  for (const P of [10, 20, 33, 50, 75, 99]) for (let i = P % 4; i < E.usable(false).length; i += 4) {
+    const p = E.usable(false)[i];
+    if (p.lvl > P) continue;
+    for (const o of E.skillOptions(p, P, false, p.lvl).options.filter((_, k) => k % 7 === 0)) {
+      const r = E.solver(P, false).solve(p, [o.skill.name]);
+      assert.equal(r ? r.fusions : 0, o.fusions, `${p.name} ${o.skill.name} P${P}`);
+      if (!r) { none++; continue; }
+      for (const t of r.list) assert.ok(E.verify(t, P, false).ok, `${p.name} ${o.skill.name}`);
+      n++;
+    }
+  }
+  console.log('single-skill recipes verified', n, 'unreachable', none);
+});
+
+test('multi-skill solver: direct answers match brute force; all recipes verify', () => {
+  let rnd = 7;
+  const R = n => (rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) % n;
+  let found = 0, fail = 0, slow = 0;
+  for (let k = 0; k < 300; k++) {
+    const P = 12 + R(70), U = E.usable(false).filter(p => p.lvl <= P && !p.special), p = U[R(U.length)];
+    const opts = E.skillOptions(p, P, false, p.lvl).options.filter(o => o.fusions === 1);
+    if (opts.length < 3) continue;
+    const S = [...new Set(Array.from({ length: 2 + R(3) }, () => opts[R(opts.length)].skill.name))];
+    const t0 = performance.now(), r = E.solver(P, false).solve(p, S);
+    slow = Math.max(slow, performance.now() - t0);
+    let brute = false; // every pair at every legal level combination
+    outer: for (const e of E.edges(false)[p.idx]) for (let la = e.a.lvl; la <= P; la++) for (let lb = e.b.lvl; lb <= P; lb++) {
+      if (la + lb < e.lo || la + lb > e.hi) continue;
+      const ka = E.knownAt(e.a, la), kb = E.knownAt(e.b, lb);
+      if (E.capFor(ka.length + kb.length) >= S.length && S.every(s => ka.includes(s) || kb.includes(s))) { brute = true; break outer; }
+    }
+    assert.equal(!!r && r.fusions === 1, brute, p.name + ' ' + S + ' P' + P);
+    if (r) { found++; for (const t of r.list) assert.ok(E.verify(t, P, false).ok, p.name + ' ' + S); } else fail++;
+  }
+  console.log('sets solved', found, 'unsolved', fail, 'slowest ms', slow.toFixed(0));
+});
+
+test('special recipes with inherited skills verify', () => {
+  let n = 0;
+  for (const p of E.personas.filter(x => x.special)) for (const P of [p.lvl, 99]) {
+    const opts = E.skillOptions(p, P, true, p.lvl).options.filter(o => o.fusions);
+    for (const S of [[0], [1, 5], [2, 9, 14], [3, 8, 20, 30]]) {
+      const pick = [...new Set(S.map(i => opts[i % opts.length]).filter(Boolean).map(o => o.skill.name))];
+      if (!pick.length) continue;
+      const r = E.solver(P, true).solve(p, pick);
+      if (r) for (const t of r.list) { assert.ok(E.verify(t, P, true).ok, p.name + ' ' + pick); n++; }
+    }
+  }
+  console.log('special recipes verified', n);
+});
+
+test('acceptance: level gates and DLC', () => {
+  assert.deepEqual(E.usable(false).filter(p => p.lvl <= 1).map(p => p.name), ['Orpheus']);
+  const apt = P => E.skillOptions(N.Rakshasa, P, false, 15).options.find(o => o.skill.name === 'Apt Pupil');
+  assert.equal(apt(10).state, 'locked'); assert.equal(apt(10).sourceLevel, 15);
+  assert.equal(apt(20).state, 'open'); assert.equal(apt(20).open[0].p.name, 'Archangel');
+  assert.ok(!E.usable(false).some(p => p.name === 'Izanagi')); assert.ok(E.usable(true).some(p => p.name === 'Izanagi'));
+  assert.equal(E.usable(true).length - E.usable(false).length, 21);
+});
+
+test('acceptance: failures give a reason', () => {
+  const say = r => console.log(r.ok, r.problems.map(p => p.text), 'cheapest', r.cheapest);
+  const slots = E.evaluate(N.Rakshasa, ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost'], 20, 20, false);
+  assert.ok(!slots.ok && slots.problems.some(p => p.id === 'slots')); say(slots);
+  const five = E.evaluate(N.Rakshasa, ['Apt Pupil', 'Auto Tarukaja', 'Crit Rate Boost', 'Auto Rakukaja', 'Sharp Student'], 20, 15, false);
+  assert.ok(!five.ok && five.problems.some(p => p.id === 'cap')); say(five);
+  let capped = null; // three skills that two ingredients hold but with fewer than nine skills combined
+  for (const P of [8, 10, 12, 14]) for (const p of E.usable(false).filter(x => x.lvl <= P)) {
+    const o = E.skillOptions(p, P, false, p.lvl).options.filter(x => x.fusions === 1).slice(0, 7).map(x => x.skill.name);
+    for (let i = 0; i < o.length && !capped; i++) for (let j = i + 1; j < o.length && !capped; j++) for (let k = j + 1; k < o.length && !capped; k++) {
+      const r = E.evaluate(p, [o[i], o[j], o[k]], P, p.lvl, false);
+      if (r.nearest) capped = [p.name, P, o[i], o[j], o[k], r];
+    }
+  }
+  assert.ok(capped); console.log(capped.slice(0, 5)); say(capped[5]);
+  assert.ok(capped[5].problems.some(p => p.id === 'cap'));
+});
